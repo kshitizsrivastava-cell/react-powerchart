@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import SmartFhirLive from "./SmartFhirLive";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CERNER POWERCHART — Faithful Desktop Application Replica
@@ -436,7 +437,7 @@ function ContentRouter({ step, section, globalAnswers, setGlobalAnswers }) {
   if (section === "cdi") return step >= 5 ? <CDI2Content /> : <CDI1Content />;
   if (section === "drg") return <DRGContent step={step} />;
   if (section === "twomid") return <TwoMidnightContent />;
-  if (section === "agents") return <AgentDashContent step={step} />;
+  if (section === "agents") return <SmartFhirLive />;
   if (section === "labs" || section === "results") return <LabsContent />;
   if (section === "orders") return <OrdersContent step={step} />;
   if (section === "notes" || section === "doc") return <NotesContent step={step} />;
