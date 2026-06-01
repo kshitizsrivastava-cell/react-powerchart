@@ -9,7 +9,8 @@ export default defineConfig({
 
     allowedHosts: [
 
-      '6ef0-2401-4900-1c53-3758-5c09-efa7-8667-69df.ngrok-free.app'
+      '6ef0-2401-4900-1c53-3758-5c09-efa7-8667-69df.ngrok-free.app',
+       'eb1d-2401-4900-1c88-476d-ad2e-25e5-c968-80bc.ngrok-free.app'
 
     ],
 
