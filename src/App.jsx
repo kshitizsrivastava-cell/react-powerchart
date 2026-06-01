@@ -7,10 +7,10 @@ import SmartFhirLive from "./SmartFhirLive";
 // ═══════════════════════════════════════════════════════════════════════════
 
 const STEPS = [
-  { id: 0, label: "① OBS Note + SEP-1" },
+  { id: 0, label: "① OBS Note" },
   { id: 1, label: "② AI Reads Chart" },
-  { id: 2, label: "③ Admit + Document" },
-  { id: 3, label: "④ Day 1 Rounds" },
+  { id: 2, label: "③ Status Determination" },
+  { id: 3, label: "④ Morning Rounds" },
   { id: 4, label: "⑤ Outcome" },
   { id: 5, label: "⑥ Discharge + Claim" },
 ];
@@ -430,7 +430,7 @@ function DocstribeOverlay({ title, children, priority, module: moduleName }) {
 
 // ─── Step Content ───────────────────────────────────────────────────────────
 
-function ContentRouter({ step, section, globalAnswers, setGlobalAnswers }) {
+function ContentRouter({ step, setStep, section, globalAnswers, setGlobalAnswers }) {
   if (section === "workflow") return <WorkflowContent />;
   if (section === "iview" || section === "vitals") return <IViewContent />;
   if (section === "cdi") return step >= 4 ? <CDI2Content /> : <CDI1Content />;
@@ -442,8 +442,8 @@ function ContentRouter({ step, section, globalAnswers, setGlobalAnswers }) {
   if (section === "notes" || section === "doc") return <NotesContent step={step} />;
 
   const panels = {
-    0: <ObsNoteContent />,
-    1: <FHIRFeedContent />,
+    0: <ObsNoteContent onProceed={() => setStep(1)} />,
+    1: <FHIRFeedContent onComplete={() => setStep(2)} />,
     2: <ConvertToIPContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />,
     3: <DailyRoundsContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />,
     4: <DRGDashboardContent globalAnswers={globalAnswers} />,
@@ -1261,8 +1261,68 @@ function IViewContent() {
   );
 }
 
+// ─── Physician-facing compact components ────────────────────────────────────
+
+function AIAlertCard({ headline, bullets, subtext, onProceed, proceedLabel = "Proceed →" }) {
+  return (
+    <div style={{ border: "1px solid #c4b5fd", borderLeft: "4px solid #7c3aed", background: "#faf7ff", padding: "14px 16px", borderRadius: 2 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <span style={{ fontSize: 16 }}>🤖</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#5b21b6" }}>{headline}</span>
+      </div>
+      <ul style={{ margin: "0 0 10px 18px", padding: 0 }}>
+        {bullets.map((b, i) => (
+          <li key={i} style={{ fontFamily: "Tahoma", fontSize: 10.5, color: "#374151", marginBottom: 4, lineHeight: 1.5 }}>{b}</li>
+        ))}
+      </ul>
+      {subtext && <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#6b7280", marginBottom: 10, fontStyle: "italic" }}>{subtext}</div>}
+      {onProceed && (
+        <button onClick={onProceed} style={{
+          background: "linear-gradient(180deg,#7c3aed,#5b21b6)", color: "#fff",
+          border: "none", padding: "6px 18px", fontFamily: "Tahoma", fontSize: 10.5,
+          fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
+        }}>{proceedLabel}</button>
+      )}
+    </div>
+  );
+}
+
+function PhysicianQueryCard({ num, finding, question, onYes, onNo, answered, yesLabel = "Yes, document", noLabel = "No" }) {
+  const isYes = answered && !answered.toString().toLowerCase().startsWith("no");
+  const isNo  = answered && answered.toString().toLowerCase().startsWith("no");
+  if (answered) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: isYes ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isYes ? "#6ee7b7" : "#e5e7eb"}`, marginBottom: 6 }}>
+        <span style={{ fontFamily: "Courier New", fontSize: 11, fontWeight: 700, color: "#888", flexShrink: 0 }}>Q{num}</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 10.5, color: isYes ? "#065f46" : "#6b7280", textDecoration: isNo ? "line-through" : "none", flex: 1 }}>
+          {isYes ? "✓" : "✗"} {question}
+        </span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>
+          {isYes ? "Documented" : "Declined"}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div style={{ border: "1px solid #e5e7eb", borderLeft: "3px solid #7c3aed", background: "#fff", padding: "12px 14px", marginBottom: 8 }}>
+      {finding && <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed", marginBottom: 5, fontWeight: 600 }}>📡 {finding}</div>}
+      <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 600, color: "#111827", marginBottom: 10, lineHeight: 1.5 }}>{question}</div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button onClick={onYes} style={{
+          background: "linear-gradient(180deg,#059669,#047857)", color: "#fff",
+          border: "none", padding: "5px 16px", fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, cursor: "pointer",
+        }}>{yesLabel}</button>
+        <button onClick={onNo} style={{
+          background: "linear-gradient(180deg,#f9fafb,#f3f4f6)", color: "#6b7280",
+          border: "1px solid #d1d5db", padding: "5px 16px", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+        }}>{noLabel}</button>
+      </div>
+    </div>
+  );
+}
+
 // ─── STEP 0: OBS Note + SEP-1 Bundle ────────────────────────────────────────
-function ObsNoteContent() {
+function ObsNoteContent({ onProceed }) {
   // FHIR signals Docstribe pulls from the EHR in real time
   const fhirSignals = [
     { resource: "Observation", code: "Temperature (LOINC 8310-5)", time: "16:31", value: "103.2 °F", flag: "H", sirs: "SIRS #1 — Temp >38.3°C", sirsColor: "#cc0000" },
@@ -1288,19 +1348,16 @@ function ObsNoteContent() {
   ];
 
   return (
-    <div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
-
-        {/* OBS Note — physician writes symptoms, NO sepsis diagnosis */}
-        <CernerSection title="Observation Note — Patel, Anil MD · 04/15/2026 16:47">
-          <pre style={{ fontFamily: "'Courier New', monospace", fontSize: 10, lineHeight: 1.65, color: "#333", whiteSpace: "pre-wrap", margin: 0, border: "1px solid #dde4ec", padding: 6, background: "#fdfdfd" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+      {/* Left: OBS Note — physician's view */}
+      <CernerSection title="Observation Note — Patel, Anil MD · 04/15/2026 16:47">
+        <pre style={{ fontFamily: "'Courier New', monospace", fontSize: 10, lineHeight: 1.65, color: "#333", whiteSpace: "pre-wrap", margin: 0, border: "1px solid #dde4ec", padding: 6, background: "#fdfdfd" }}>
 {`CHIEF COMPLAINT: Fever, confusion, low BP ×6h
 
 HISTORY: 68M, T2DM (A1c 8.2), HTN, CKD3
 (baseline Cr 1.4), s/p CABG 2019.
-Presents with high-grade fever, progressive
-confusion. Decreased urine output ×12h per
-family. Denies chest pain, shortness of breath.
+High-grade fever, progressive confusion.
+Decreased urine output ×12h. No CP, no SOB.
 
 VITALS: T 103.2°F · HR 118 · BP 82/54
         RR 26 · SpO2 91% RA · GCS 13
@@ -1308,164 +1365,46 @@ VITALS: T 103.2°F · HR 118 · BP 82/54
 EXAM: Ill-appearing, diaphoretic.
   CV: Tachycardic, no murmur
   Pulm: Tachypneic, bibasilar crackles
-  Abd: Mild suprapubic tenderness, no guarding
-  Neuro: Oriented ×1, follows simple commands
+  Abd: Mild suprapubic tenderness
+  Neuro: Oriented ×1, simple commands only
 
 A/P:
-1. FEVER — infectious source unclear.
-   Blood cultures ordered. UA pending.
-2. HYPOTENSION — etiology unclear.
-   IVF trial initiated.
-3. ALTERED MENTAL STATUS — etiology unclear.
-   CT head ordered to rule out CVA.
+1. FEVER — source unclear. Cultures ordered.
+2. HYPOTENSION — IVF trial initiated.
+3. ALTERED MENTAL STATUS — CT head ordered.
 4. ELEVATED CREATININE — Cr 2.8 (baseline 1.4).
-   Likely pre-renal vs intrinsic. Monitor trend.
 
-STATUS: OBSERVATION — pending workup results`}
-          </pre>
-          {/* AI reads the note */}
-          <div style={{ marginTop: 6, background: "#fffbeb", border: "1px solid #fbbf24", padding: "5px 8px", display: "flex", gap: 8, alignItems: "flex-start" }}>
-            <span style={{ fontSize: 14, flexShrink: 0 }}>🤖</span>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#78350f", lineHeight: 1.5 }}>
-              <strong>Docstribe Note Ingestion:</strong> OBS note describes fever, hypotension, AMS, elevated Cr —
-              no infectious diagnosis yet established. Initiating FHIR pull to correlate vitals and labs
-              against <strong>Sepsis-3</strong> and <strong>SIRS</strong> criteria.
+STATUS: OBSERVATION — pending workup`}
+        </pre>
+      </CernerSection>
+
+      {/* Right: Docstribe AI alert */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <AIAlertCard
+          headline="⚠ Sepsis Suspected — AI Analysis Complete"
+          bullets={[
+            "SIRS criteria: 4/4 met (fever · tachycardia · tachypnea · leukocytosis)",
+            "MAP 63 mmHg — below 65 threshold · vasopressor risk",
+            "Lactate 4.2 mmol/L · GCS 13 · Cr 2.8 (×2 baseline)",
+            "Sepsis-3 definition met — 3 organ dysfunctions identified",
+          ]}
+          subtext="AI reviewed chart vitals and labs. SEP-1 bundle should be initiated."
+          onProceed={onProceed}
+          proceedLabel="Run AI Chart Review →"
+        />
+        <div style={{ background: "#f9fafb", border: "1px solid #e5e7eb", padding: "10px 12px" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#374151", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.4 }}>What happens next</div>
+          {[
+            "AI reads full chart — labs, meds, imaging",
+            "Payer identified → correct criteria auto-loaded",
+            "Status recommendation presented to you",
+          ].map((t, i) => (
+            <div key={i} style={{ fontFamily: "Tahoma", fontSize: 10, color: "#555", marginBottom: 4, display: "flex", gap: 6, alignItems: "flex-start" }}>
+              <span style={{ color: "#7c3aed", fontWeight: 700, flexShrink: 0 }}>{i + 1}.</span> {t}
             </div>
-          </div>
-        </CernerSection>
-
-        {/* SEP-1 Bundle — NOT started yet */}
-        <CernerSection title="SEP-1 Bundle Tracker — CMS Quality Measure">
-          <div style={{ marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
-            <AIPulse label="⚠ SEP-1 NOT INITIATED" color="red" />
-            <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#666" }}>Sepsis not yet documented · 04/15/2026 16:47</span>
-          </div>
-          <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", padding: "5px 8px", marginBottom: 6, fontFamily: "Tahoma", fontSize: 9, color: "#991b1b", lineHeight: 1.5 }}>
-            ⚠ SEP-1 3-hour clock has not started — physician has not documented a sepsis diagnosis.
-            Docstribe FHIR correlation is building the case. All bundle elements pending.
-          </div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 9.5, border: "1px solid #aab8c8" }}>
-            <thead>
-              <tr style={{ background: "linear-gradient(180deg,#e8eef5,#d4dce8)" }}>
-                {["Bundle Element", "Window", "Status", "Note"].map(h => (
-                  <th key={h} style={{ padding: "2px 5px", textAlign: "left", borderBottom: "1px solid #99aabb", color: "#003366", fontSize: 9, fontWeight: 700 }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sep1.map((r, i) => (
-                <tr key={i} style={{ background: i % 2 === 0 ? "#fff" : "#fef2f2" }}>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontSize: 9 }}>{r.item}</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontSize: 9, color: r.window === "3-hr" ? "#003366" : "#7a5200", fontWeight: 600 }}>{r.window}</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontWeight: 700, color: "#cc0000", fontSize: 9 }}>🚨 Pending</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontSize: 8.5, color: "#cc0000" }}>{r.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CernerSection>
+          ))}
+        </div>
       </div>
-
-      {/* Docstribe FHIR Correlation Engine */}
-      <DocstribeOverlay title="⚠ SEPSIS SUSPICION FLAGGED — Docstribe FHIR Correlation Engine" priority="HIGH">
-
-        {/* Alert banner */}
-        <div style={{ background: "#fef2f2", border: "2px solid #cc0000", padding: "8px 12px", marginBottom: 10, display: "flex", alignItems: "center", gap: 12 }}>
-          <span style={{ fontSize: 22, flexShrink: 0 }}>🚨</span>
-          <div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 700, color: "#cc0000", marginBottom: 2 }}>
-              SEPSIS NOT DOCUMENTED — Clinical Evidence Points to High Suspicion
-            </div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#7f1d1d", lineHeight: 1.5 }}>
-              Physician note describes fever + hypotension + AMS + elevated Cr as separate problems.
-              Docstribe has pulled <strong>10 FHIR resources</strong> from the Cerner R4 endpoint and identified{" "}
-              <strong>4/4 SIRS criteria</strong>, <strong>qSOFA 3/3</strong>, and <strong>3 organ dysfunction markers</strong> — meeting Sepsis-3 definition.
-              SEP-1 bundle has <strong>not been initiated</strong>.
-            </div>
-          </div>
-          <div style={{ marginLeft: "auto", textAlign: "center", flexShrink: 0 }}>
-            <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: "#cc0000", lineHeight: 1 }}>SIRS</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#cc0000", fontWeight: 700 }}>4 / 4</div>
-          </div>
-          <div style={{ textAlign: "center", flexShrink: 0 }}>
-            <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: "#cc0000", lineHeight: 1 }}>qSOFA</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#cc0000", fontWeight: 700 }}>3 / 3</div>
-          </div>
-          <div style={{ textAlign: "center", flexShrink: 0 }}>
-            <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: "#d97706", lineHeight: 1 }}>Organ</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#d97706", fontWeight: 700 }}>Dysfx ×3</div>
-          </div>
-        </div>
-
-        {/* FHIR signal table */}
-        <div style={{ marginBottom: 10 }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#003366", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 5 }}>
-            📡 Live FHIR Pull — Cerner R4 Endpoint · Each Signal Contributing to Sepsis Suspicion
-          </div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 9, border: "1px solid #aab8c8" }}>
-            <thead>
-              <tr style={{ background: "linear-gradient(180deg,#e8eef5,#d4dce8)" }}>
-                {["FHIR Resource", "Observation / Code", "Time", "Value", "Flag", "Sepsis Signal"].map(h => (
-                  <th key={h} style={{ padding: "2px 5px", textAlign: "left", borderBottom: "1px solid #99aabb", color: "#003366", fontSize: 8.5, fontWeight: 700 }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {fhirSignals.map((r, i) => (
-                <tr key={i} style={{ background: i % 2 === 0 ? "#fff" : "#faf7ff" }}>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec" }}>
-                    <span style={{ background: "#e0e8f0", color: "#003366", fontSize: 8, fontWeight: 700, padding: "0 4px" }}>{r.resource}</span>
-                  </td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontFamily: "Courier New", fontSize: 8, color: "#333" }}>{r.code}</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontFamily: "Courier New", fontSize: 8.5, color: "#666" }}>{r.time}</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: r.flag.includes("H") ? "#cc0000" : r.flag === "L" ? "#d97706" : "#333" }}>{r.value}</td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", textAlign: "center" }}>
-                    <span style={{ background: r.flag === "HH" || r.flag === "LL" ? "#fef2f2" : r.flag.includes("H") ? "#fff7ed" : r.flag === "L" ? "#fff7ed" : "#f0fdf4", border: `1px solid ${r.flag === "HH" || r.flag === "LL" ? "#fca5a5" : "#fed7aa"}`, color: r.flag === "HH" || r.flag === "LL" ? "#cc0000" : "#d97706", fontSize: 8, fontWeight: 700, padding: "0 3px" }}>{r.flag}</span>
-                  </td>
-                  <td style={{ padding: "2px 5px", borderBottom: "1px solid #dde4ec", fontSize: 8.5, color: r.sirsColor, fontWeight: 600 }}>⚡ {r.sirs}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Conclusion: Sepsis-3 criteria met */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
-          <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", padding: "8px 10px" }}>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", marginBottom: 5 }}>Current State — No Sepsis Diagnosis</div>
-            {[
-              "No sepsis or infection diagnosis in note",
-              "No SEP-1 bundle ordered",
-              "No antibiotics, no blood cultures ordered",
-              "IVF initiated but sub-therapeutic for septic shock",
-              "CT head ordered — CVA workup while MAP is 63",
-            ].map((t, i) => (
-              <div key={i} style={{ fontFamily: "Tahoma", fontSize: 9, color: "#991b1b", marginBottom: 3 }}>❌ {t}</div>
-            ))}
-          </div>
-          <div style={{ background: "#f0fdf4", border: "1px solid #6ee7b7", padding: "8px 10px" }}>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: "#065f46", textTransform: "uppercase", marginBottom: 5 }}>Docstribe FHIR Conclusion — Action Required</div>
-            {[
-              { t: "Sepsis-3 criteria met — Suspected Septic Shock", strong: true },
-              { t: "Recommend: Initiate SEP-1 3-hour bundle immediately" },
-              { t: "Recommend: Blood cultures × 2 before antibiotics" },
-              { t: "Recommend: Broad-spectrum Abx + IVF 30 mL/kg bolus" },
-              { t: "Proceed → Step ② AI Reads Chart for full FHIR enrichment" },
-            ].map((t, i) => (
-              <div key={i} style={{ fontFamily: "Tahoma", fontSize: 9, color: "#065f46", marginBottom: 3, fontWeight: t.strong ? 700 : 400 }}>✅ {t.t}</div>
-            ))}
-          </div>
-        </div>
-
-        {/* Bottom narrative */}
-        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#444", lineHeight: 1.7, background: "#f0f4fb", border: "1px solid #aab8c8", padding: "6px 8px" }}>
-          <strong>Docstribe AI:</strong> The treating physician documented <em>fever, hypotension, AMS, and elevated creatinine</em> as four separate
-          problems — a common presentation pattern that delays sepsis recognition. By pulling 10 FHIR resources in real time from the Cerner R4 endpoint,
-          Docstribe has correlated these signals against <strong>Sepsis-3</strong> (Singer et al., JAMA 2016) and <strong>SIRS criteria</strong>.
-          The patient meets <strong>4/4 SIRS</strong>, <strong>qSOFA 3/3</strong>, and has <strong>3 organ dysfunction markers</strong> (renal, neurological, circulatory).
-          Proceeding to AI Reads Chart (Step ②) to enrich with radiology, microbiology, and medication records before triggering CDI advisory.
-        </div>
-      </DocstribeOverlay>
     </div>
   );
 }
@@ -1797,116 +1736,60 @@ A/P:
 }
 
 // ─── STEP 1: FHIR Data Feed ──────────────────────────────────────────────────
-function FHIRFeedContent() {
-  const [visible, setVisible] = useState(0);
+function FHIRFeedContent({ onComplete }) {
+  const [tick, setTick] = useState(0);
+  const steps = [
+    "Reading vitals and labs…",
+    "Checking medications and procedures…",
+    "Evaluating admission criteria…",
+    "Ready — status recommendation prepared",
+  ];
   useEffect(() => {
-    if (visible < 11) {
-      const t = setTimeout(() => setVisible(v => v + 1), 500);
+    if (tick < steps.length) {
+      const t = setTimeout(() => setTick(v => v + 1), 600);
+      return () => clearTimeout(t);
+    } else {
+      const t = setTimeout(() => onComplete && onComplete(), 600);
       return () => clearTimeout(t);
     }
-  }, [visible]);
+  }, [tick]);
 
-  const resources = [
-    { type: "Encounter", code: "Encounter — class: EMER → IMP (FHIR R4 Encounter resource)", time: "16:47", value: "Admit 04/15 · MDC 18 · LOS target: 4–6d", flag: "OK", ai: "Encounter context loaded → MDC 18 DRG path identified · Two-Midnight clock started · OBS→IP conversion logic armed" },
-    { type: "Condition", code: "Problem List — active conditions (FHIR R4 Condition, clinicalStatus: active)", time: "16:47", value: "CKD Stage 3 (N18.3) · T2DM (E11.65) · CAD (I25.10)", flag: "OK", ai: "3 chronic CC-level comorbidities auto-loaded → add to DRG secondary dx stack · Baseline denial-risk profile established" },
-    { type: "Observation", code: "WBC [#/vol] Serum (LOINC 6690-2)", time: "16:52", value: "18.4 K/µL", flag: "H", ai: "Leukocytosis → SIRS criterion #1 ✓ · Confirms infectious process" },
-    { type: "Observation", code: "Lactate [Moles/vol] Blood (LOINC 2524-7)", time: "16:55", value: "4.2 mmol/L", flag: "HH", ai: "Lactate ≥4 → Septic Shock threshold (R65.21) · CDI Query Q1 triggered" },
-    { type: "Observation", code: "Creatinine [Mass/vol] Serum (LOINC 2160-0)", time: "16:52", value: "2.8 mg/dL (↑ from 1.4 base)", flag: "H", ai: "100% rise from baseline → AKI Stage II (N17.9) · CDI Query Q2 triggered" },
-    { type: "Observation", code: "Procalcitonin [Mass/vol] Serum (LOINC 75241-0)", time: "17:10", value: "8.7 ng/mL", flag: "HH", ai: "PCT >2.0 → High bacterial sepsis specificity · SEP-1 documentation support" },
-    { type: "Observation", code: "pH Venous blood (LOINC 2746-6) + HCO3 (LOINC 1963-8)", time: "17:20", value: "pH 7.28 · HCO3 16 mEq/L", flag: "L", ai: "Met gap acidosis → Metabolic Acidosis (E87.2) · Organ dysfunction — CC eligible" },
-    { type: "Procedure", code: "IV fluid resuscitation — NS 30 mL/kg bolus (SNOMED 230117007)", time: "17:15", value: "2,100 mL — complete", flag: "OK", ai: "IVF bolus complete → SEP-1 element #4 ✓ · Procedure evidence supports IP medical necessity for Two-Midnight" },
-    { type: "DiagnosticReport", code: "CT Chest/Abdomen/Pelvis w/contrast (CPT 74178)", time: "17:45", value: "Bibasilar infiltrates · No abscess", flag: "ABN", ai: "Infiltrates: supports PNA (J18.9) as contributing sepsis source · CDI Query Q4 triggered" },
-    { type: "MedicationRequest", code: "Norepinephrine 4mg/250mL NS infusion (RxNorm 7512)", time: "19:30", value: "0.08 mcg/kg/min — ACTIVE", flag: "ACT", ai: "Vasopressor initiated → UPGRADE to Septic Shock (R65.21) · MCC confirmed · CDI Q1 evidence locked" },
-    { type: "MedicationAdministration", code: "Vancomycin 1.5g IV + Piperacillin-Tazobactam 2.25g IV", time: "17:08", value: "Both administered — CKD dose-adjusted", flag: "OK", ai: "Abx administration → SEP-1 3h element #3 ✓ · Document renal dose adj. for AKI causal link" },
-  ];
-
-  const colorMap = { HH: "#cc0000", H: "#cc6600", L: "#0066cc", ABN: "#cc0000", ACT: "#7c3aed", OK: "#059669" };
-  const typeBg = (t) => {
-    if (t === "DiagnosticReport") return "#f0f4e0";
-    if (t.startsWith("Medication")) return "#f0e8ff";
-    if (t === "Condition") return "#e8f5e8";
-    if (t === "Encounter") return "#fff8e0";
-    if (t === "Procedure") return "#fde8ff";
-    return "#f0f4fb"; // Observation
-  };
+  const done = tick >= steps.length;
 
   return (
-    <div>
-      {/* OBS Note trigger banner */}
-      <div style={{ background: "linear-gradient(180deg,#1a3f6b,#0d2240)", border: "1px solid #4a90d9", padding: "6px 12px", marginBottom: 8, display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ color: "#a8d4ff", fontSize: 9, fontFamily: "Tahoma", fontWeight: 700, background: "rgba(74,144,217,0.2)", border: "1px solid rgba(74,144,217,0.4)", padding: "1px 7px" }}>TRIGGER</span>
-        <span style={{ color: "#fff", fontSize: 10, fontFamily: "Tahoma", fontWeight: 600 }}>OBS Note signed — Dr. Patel · 04/15/2026 16:47</span>
-        <span style={{ color: "#7fb3e0", fontSize: 9, fontFamily: "Tahoma" }}>Sepsis · GCS 13 · Lactate pending · BP 82/54 · SEP-1 initiated</span>
-        <span style={{ marginLeft: "auto", color: "#7fb3e0", fontSize: 9, fontFamily: "Tahoma" }}>Docstribe: note ingested → FHIR R4 queries firing automatically →</span>
-        <span style={{ width: 8, height: 8, borderRadius: 4, background: "#4a90d9", animation: "pulse 1s infinite", flexShrink: 0 }} />
-      </div>
-
-      <CernerSection title="FHIR R4 Clinical Data Feed — Auto-Triggered by OBS Note · Cerner CDR">
-        <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 12 }}>
-          <AIPulse label="LIVE — FHIR R4 · Cerner CDR API" color="green" />
-          <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#666" }}>Patient: 00000001 · Encounter: 2026-0415-1847 · {visible}/{resources.length} resources loaded</span>
-          {visible < resources.length && <AIPulse label="Streaming..." color="amber" />}
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 260 }}>
+      <div style={{ width: 380, textAlign: "center" }}>
+        {/* Spinner or checkmark */}
+        <div style={{ fontSize: 36, marginBottom: 12 }}>{done ? "✅" : "🤖"}</div>
+        <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: "#1a1a1a", marginBottom: 16 }}>
+          {done ? "Chart analysis complete" : "AI reading your chart…"}
         </div>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 10, border: "1px solid #aab8c8" }}>
-          <thead>
-            <tr style={{ background: "linear-gradient(180deg,#e8eef5,#d4dce8)", position: "sticky", top: 0 }}>
-              {["Resource", "Clinical Code (FHIR)", "Time", "Value", "Flag", "Docstribe Interpretation"].map(h => (
-                <th key={h} style={{ padding: "3px 5px", textAlign: "left", borderBottom: "1px solid #99aabb", color: "#003366", fontSize: 9, fontWeight: 700 }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {resources.slice(0, visible).map((r, i) => (
-              <tr key={i} style={{ background: i % 2 === 0 ? "#fff" : "#f4f7fb", animation: i === visible - 1 ? "fadeIn 0.4s ease" : "none" }}>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec" }}>
-                  <span style={{ background: typeBg(r.type), border: "1px solid #c8d4e0", padding: "1px 4px", fontSize: 8, fontWeight: 700, color: "#003366" }}>
-                    {r.type.replace("MedicationAdministration", "MedAdmin").replace("MedicationRequest", "MedReq").replace("DiagnosticReport", "DxReport")}
-                  </span>
-                </td>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec", fontSize: 9, color: "#333" }}>{r.code}</td>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec", fontFamily: "Courier New", fontSize: 9.5 }}>{r.time}</td>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec", fontFamily: "Courier New", fontSize: 10, fontWeight: 600 }}>{r.value}</td>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec", fontWeight: 700, color: colorMap[r.flag] || "#333", textAlign: "center" }}>{r.flag}</td>
-                <td style={{ padding: "3px 5px", borderBottom: "1px solid #dde4ec", fontSize: 9, color: "#5b21b6", fontStyle: "italic" }}>{r.ai}</td>
-              </tr>
-            ))}
-            {visible < resources.length && (
-              <tr>
-                <td colSpan={6} style={{ padding: "4px 8px", background: "#faf7ff", fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>
-                  <span style={{ animation: "pulse 1s infinite", display: "inline-block" }}>●</span>
-                  {" "} Fetching {resources.length - visible} more resources from Cerner FHIR R4 endpoint...
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </CernerSection>
-      <DocstribeOverlay title={visible >= resources.length ? "FHIR Processing Complete — 11 Resources · 5 Types · 9 Clinical Signals" : "FHIR Ingestion In Progress..."} priority={visible < resources.length ? "HIGH" : undefined}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, marginBottom: 8 }}>
-          {[
-            { l: "Observation", v: "5", sub: "Labs + VBG · 3 critical", c: "#cc0000" },
-            { l: "DiagnosticReport", v: "1", sub: "CT — infiltrates", c: "#d97706" },
-            { l: "Medications", v: "2", sub: "Vasopressor active", c: "#7c3aed" },
-            { l: "Condition", v: "3", sub: "CKD · T2DM · CAD", c: "#059669" },
-            { l: "Enc + Procedure", v: "2", sub: "Context + IVF", c: "#d97706" },
-            { l: "ICD Candidates", v: "9", sub: "4 CDI queries fired", c: "#003366" },
-          ].map(k => (
-            <div key={k.l} style={{ border: "1px solid #aab8c8", padding: "5px 6px", textAlign: "center", background: "#faf7ff" }}>
-              <div style={{ fontSize: 8, color: "#666" }}>{k.l}</div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: k.c, fontFamily: "Courier New" }}>{k.v}</div>
-              <div style={{ fontSize: 8, color: "#666" }}>{k.sub}</div>
+
+        {/* Progress bar */}
+        <div style={{ height: 6, background: "#e5e7eb", marginBottom: 16, borderRadius: 3, overflow: "hidden" }}>
+          <div style={{
+            height: "100%", background: done ? "#059669" : "#7c3aed",
+            width: `${Math.min(100, (tick / steps.length) * 100)}%`,
+            transition: "width 0.5s ease",
+          }} />
+        </div>
+
+        {/* Step lines */}
+        <div style={{ textAlign: "left" }}>
+          {steps.map((s, i) => (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 0", opacity: i < tick ? 1 : 0.25, transition: "opacity 0.4s" }}>
+              <span style={{ fontSize: 13, flexShrink: 0 }}>{i < tick ? "✓" : "○"}</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 11, color: i < tick ? "#1a1a1a" : "#9ca3af", fontWeight: i < tick ? 600 : 400 }}>{s}</span>
             </div>
           ))}
         </div>
-        {visible >= resources.length && (
-          <div style={{ fontSize: 10, color: "#444", lineHeight: 1.7 }}>
-            FHIR R4 ingestion complete. Docstribe has pulled <strong>11 resources across 5 types</strong> — Observation, DiagnosticReport, MedicationRequest, Condition, Encounter, and Procedure — and mapped them to <strong>9 ICD-10 candidate codes</strong>.
-            Vasopressor initiation confirms <strong>Septic Shock (R65.21)</strong>.
-            <strong> 4 CDI queries</strong> generated for physician. Two-Midnight evaluation: <strong style={{ color: "#059669" }}>ALL criteria met</strong>.
-            Proceeding to Admit + Document — CDI queries ready for physician.
+
+        {done && (
+          <div style={{ marginTop: 16, padding: "8px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7", fontFamily: "Tahoma", fontSize: 10, color: "#065f46" }}>
+            Payer: Medicare FFS → Two-Midnight Rule applied automatically
           </div>
         )}
-      </DocstribeOverlay>
+      </div>
     </div>
   );
 }
@@ -2420,6 +2303,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   const [converted, setConverted] = useState(false);
   const [attestSigned, setAttestSigned] = useState(false);
   const [criteriaTab, setCriteriaTab] = useState('tm');
+  const [showCriteria, setShowCriteria] = useState(false);
 
   // Sync answers up to global state on every change
   const recordAnswer = (key, val) => {
@@ -2544,69 +2428,113 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
 
   if (converted) return (
     <div>
-      <div style={{ background: "#ecfdf5", border: "2px solid #059669", padding: 10, marginBottom: 8 }}>
-        <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>
-          ✓ STATUS CONVERTED — Patient Now INPATIENT · 4W-412 Bed A
+      {/* Conversion confirmed banner */}
+      <div style={{ background: "#ecfdf5", border: "2px solid #059669", padding: "8px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 18 }}>✓</span>
+        <div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#065f46" }}>
+            Status Converted — Patient Now Inpatient · 4W-412 Bed A
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#047857", marginTop: 2 }}>
+            Admission order signed 04/15/2026 17:30 · Dr. Patel · DRG engine active · Case Mgmt notified
+          </div>
         </div>
-        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#047857", lineHeight: 1.7 }}>
-          Admission order signed 04/15/2026 17:30 · Patel, Anil MD<br />
-          DRG engine activated · CDI baseline locked · Concurrent review submitted to Medicare<br />
-          Important Message from Medicare (IM) generated · InterQual pre-auth auto-submitted · Case Management notified
-        </div>
+        {(() => {
+          const drg = deriveDRG(answers);
+          return (
+            <div style={{ marginLeft: "auto", textAlign: "right" }}>
+              <div style={{ fontFamily: "Courier New", fontSize: 18, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: drg.color }}>{drg.label} · wt {drg.wt}</div>
+            </div>
+          );
+        })()}
       </div>
+
+      {/* CDI documentation questions */}
+      <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.4 }}>
+        Please confirm the following diagnoses for documentation:
+      </div>
+
+      <PhysicianQueryCard
+        num={1}
+        finding="FHIR: Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min active"
+        question="Septic Shock (R65.21) — vasopressor-dependent, lactate 4.2 mmol/L. Confirm as principal diagnosis?"
+        yesLabel="Yes, document"
+        noLabel="No"
+        answered={answers.q1}
+        onYes={() => recordAnswer('q1', "R65.21 Septic Shock — confirmed")}
+        onNo={() => recordAnswer('q1', "Uncertain — will reassess")}
+      />
+      <PhysicianQueryCard
+        num={2}
+        finding="FHIR: Creatinine 2.8 mg/dL (baseline 1.4) — KDIGO Stage II"
+        question="Acute Kidney Injury (N17.9) — Cr 2.8 vs baseline 1.4, sepsis-related. Document?"
+        yesLabel="Yes, document"
+        noLabel="No"
+        answered={answers.q2}
+        onYes={() => recordAnswer('q2', "N17.9 AKI Stage II — confirmed, prerenal sepsis-related")}
+        onNo={() => recordAnswer('q2', "Not an acute injury — chronic change from CKD")}
+      />
+      <PhysicianQueryCard
+        num={3}
+        finding="FHIR: GCS 13, oriented ×1 · No sedation · No structural cause on CT"
+        question="Metabolic Encephalopathy (G93.41) — GCS 13, no sedation, no structural cause. Document?"
+        yesLabel="Yes, document"
+        noLabel="No"
+        answered={answers.q3}
+        onYes={() => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed")}
+        onNo={() => recordAnswer('q3', "No — mild AMS, not a separate diagnosis")}
+      />
+
+      {/* Live DRG meter */}
       {(() => {
         const drg = deriveDRG(answers);
         return (
-        <div style={{ background: drg.bg, border: `1px solid ${drg.border}`, padding: "6px 10px", marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
-          <div style={{ fontFamily: "Courier New", fontSize: 20, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</div>
-          <div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: drg.color }}>{drg.label} · Weight {drg.wt}</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555" }}>Locked at conversion · Drivers: {drg.drivers.join(", ")}</div>
-          </div>
-          {drg.drg === "872" && (
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7f1d1d", marginLeft: "auto" }}>
-              ⚠ Queries unanswered — DRG undercaptured. Day 1 CDI can still add diagnoses.
+          <div style={{ border: `2px solid ${drg.border}`, background: drg.bg, padding: "8px 12px", marginTop: 10, marginBottom: 10, display: "flex", alignItems: "center", gap: 14 }}>
+            <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: drg.color, lineHeight: 1 }}>DRG {drg.drg}</div>
+            <div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: drg.color }}>{drg.label} · wt {drg.wt}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555", marginTop: 2 }}>
+                {drg.drivers.join(" · ")}
+              </div>
             </div>
-          )}
-        </div>
+            <div style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Live — updates as you answer</div>
+          </div>
         );
       })()}
-      {/* ICD-10 locked summary at conversion */}
+
+      {/* ICD-10 summary — live */}
       {(() => {
         const codes = deriveICDCodes(answers);
         const docCount = codes.filter(c => c.documented).length;
-        const drg = deriveDRG(answers);
         return (
-          <div style={{ border: "1px solid #c4b5fd", background: "#faf7ff", marginBottom: 8 }}>
+          <div style={{ border: "1px solid #c4b5fd", background: "#faf7ff" }}>
             <div style={{ padding: "4px 8px", background: "linear-gradient(180deg,#ede9fe,#ddd6fe)", borderBottom: "1px solid #c4b5fd", display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Code Summary — Locked at Conversion</span>
-              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>— {docCount}/6 documented · DRG {drg.drg}</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Summary</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>— {docCount}/{codes.length} documented</span>
               <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 9, color: "#888" }}>CMS MS-DRG V43.1</span>
             </div>
             <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 9.5 }}>
               <thead>
                 <tr style={{ background: "#f3f0ff" }}>
-                  {["ICD-10", "Diagnosis", "CC/MCC", "DRG Role", "Source", "Status"].map(h => (
+                  {["ICD-10", "Diagnosis", "CC/MCC", "Source", "Status"].map(h => (
                     <th key={h} style={{ padding: "2px 6px", textAlign: h === "CC/MCC" || h === "Status" ? "center" : "left", borderBottom: "1px solid #e9d5ff", color: "#5b21b6", fontSize: 8.5, fontWeight: 700 }}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {codes.map((c, i) => (
+                {codes.map((c) => (
                   <tr key={c.code} style={{ background: c.documented ? "#f0fdf4" : "#fff8ed" }}>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: "#003366" }}>{c.code}</td>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", color: "#333" }}>{c.desc}</td>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
+                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: "#003366" }}>{c.code}</td>
+                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#333" }}>{c.desc}</td>
+                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
                       <span style={{ background: c.type === "MCC" ? "#fef2f2" : "#fff7ed", border: `1px solid ${c.type === "MCC" ? "#fca5a5" : "#fed7aa"}`, color: c.type === "MCC" ? "#cc0000" : "#cc6600", fontSize: 8, fontWeight: 700, padding: "0 4px" }}>{c.type}</span>
                     </td>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", color: "#555", fontSize: 8.5 }}>
-                      {c.type === "MCC" ? "Principal DRG driver" : c.type === "CC" ? "Secondary dx — adds CC weight" : "—"}
-                    </td>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", color: "#666", fontSize: 8.5, fontStyle: c.source.startsWith("CDI") ? "italic" : "normal" }}>{c.source}</td>
-                    <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
+                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#666", fontSize: 8.5, fontStyle: c.source.startsWith("CDI") ? "italic" : "normal" }}>{c.source}</td>
+                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
                       {c.documented
-                        ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 8.5 }}>✓ Locked</span>
-                        : <span style={{ color: "#d97706", fontWeight: 600, fontSize: 8.5 }}>— Not documented</span>}
+                        ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 8.5 }}>✓ Documented</span>
+                        : <span style={{ color: "#d97706", fontWeight: 600, fontSize: 8.5 }}>⏳ Pending</span>}
                     </td>
                   </tr>
                 ))}
@@ -2615,50 +2543,73 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           </div>
         );
       })()}
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 8 }}>
-        {[
-          { l: "Admission DRG", v: deriveDRG(answers).drg, sub: deriveDRG(answers).label, c: deriveDRG(answers).color },
-          { l: "CDI Queries Answered", v: `${answered} / 3`, sub: `${3 - answered} deferred`, c: "#7c3aed" },
-          { l: "Documentation Status", v: answered >= 2 ? "Strong" : answered >= 1 ? "Partial" : "Incomplete", sub: answered >= 2 ? "Audit-defensible" : answered >= 1 ? "Gaps remain" : "Queries unanswered", c: answered >= 2 ? "#059669" : answered >= 1 ? "#d97706" : "#991b1b" },
-        ].map(k => (
-          <div key={k.l} style={{ border: "1px solid #aab8c8", padding: 8, textAlign: "center", background: "#f8fafc" }}>
-            <div style={{ fontSize: 8.5, color: "#666", fontFamily: "Tahoma" }}>{k.l}</div>
-            <div style={{ fontSize: 20, fontWeight: 700, color: k.c, fontFamily: "Courier New", lineHeight: 1.2 }}>{k.v}</div>
-            <div style={{ fontSize: 8.5, color: "#888", fontFamily: "Tahoma", marginTop: 2 }}>{k.sub}</div>
-          </div>
-        ))}
-      </div>
-      <DocstribeOverlay title="Post-Conversion Actions — All Auto-Triggered">
-        <CernerTable
-          headers={["Action", "Status", "Detail"]}
-          rows={[
-            ["DRG Engine", "✅ Active", `Baseline DRG ${deriveDRG(answers).drg} locked · ${deriveDRG(answers).label}`],
-            ["InterQual Pre-Auth", "✅ Submitted", "Medicare — auto-filed 17:31"],
-            ["Case Management Alert", "✅ Sent", "LOS target: 4–6 days · DC planning started"],
-            ["Important Message (IM)", "✅ Generated", "Medicare patient notification — within 2 days"],
-            ["CDI Day 1 Monitoring", "✅ Scheduled", "Overnight gap analysis fires at 06:00"],
-            ["Utilization Review", "✅ Queued", "Concurrent review criteria loaded — payer notified"],
-          ]}
-        />
-      </DocstribeOverlay>
     </div>
   );
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-      {/* Left: Admission Criteria — tabbed */}
-      {(() => {
+    <div>
+      {/* Payer auto-detection badge */}
+      <div style={{ background: "#eff6ff", border: "1px solid #93c5fd", borderLeft: "4px solid #2563eb", padding: "7px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontSize: 14 }}>🏥</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#1e40af", fontWeight: 700 }}>
+          Payer detected: Medicare FFS → Two-Midnight Rule applied automatically
+        </span>
+        <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#3b82f6", fontStyle: "italic" }}>
+          via FHIR Coverage · Da Vinci CRD
+        </span>
+      </div>
+
+      {/* Recommendation card */}
+      <div style={{ border: "1px solid #d1d5db", background: "#fff", marginBottom: 12 }}>
+        <div style={{ padding: "9px 14px", borderBottom: "1px solid #e5e7eb", background: "#f9fafb" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#111827" }}>Admit as Inpatient?</div>
+        </div>
+        <div style={{ padding: "12px 14px" }}>
+          {[
+            "Vasopressor-dependent (Norepinephrine active)",
+            "Expected LOS 4–6 days — Two-Midnight met",
+            "3 organ dysfunctions (renal · circulatory · CNS)",
+          ].map((b, i) => (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 7 }}>
+              <span style={{ color: "#059669", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>✓</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 11, color: "#374151" }}>{b}</span>
+            </div>
+          ))}
+          <div style={{ borderTop: "1px solid #e5e7eb", marginTop: 12, paddingTop: 12, display: "flex", gap: 10, alignItems: "center" }}>
+            <button
+              onClick={() => setConverted(true)}
+              style={{
+                background: "linear-gradient(180deg,#059669,#047857)", color: "#fff",
+                border: "none", padding: "9px 22px", fontFamily: "Tahoma", fontSize: 11,
+                fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
+              }}
+            >
+              ✓ Yes — Convert to Inpatient
+            </button>
+            <button
+              onClick={() => setShowCriteria(v => !v)}
+              style={{
+                background: "#f9fafb", color: "#374151", border: "1px solid #d1d5db",
+                padding: "9px 16px", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+              }}
+            >
+              {showCriteria ? "▲ Hide criteria" : "▼ See criteria details"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Collapsible criteria panel */}
+      {showCriteria && (() => {
         const tab = criteriaTab;
         const setTab = setCriteriaTab;
         const tabs = [
-          { id: 'iq',  label: 'InterQual®',   color: '#1d4ed8', activeColor: '#1a3f6b' },
           { id: 'tm',  label: 'Two-Midnight', color: '#059669', activeColor: '#065f46' },
+          { id: 'iq',  label: 'InterQual®',   color: '#1d4ed8', activeColor: '#1a3f6b' },
           { id: 'mcg', label: 'Milliman MCG', color: '#d97706', activeColor: '#92400e' },
         ];
         return (
-          <div style={{ border: "1px solid #aab8c8" }}>
-            {/* Tab bar */}
+          <div style={{ border: "1px solid #aab8c8", marginBottom: 12 }}>
             <div style={{ display: "flex", borderBottom: "2px solid #aab8c8" }}>
               {tabs.map(t => (
                 <div key={t.id} onClick={() => setTab(t.id)} style={{
@@ -2673,37 +2624,6 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               ))}
             </div>
 
-            {/* InterQual panel */}
-            {tab === 'iq' && (
-              <div style={{ background: "#f0f6ff" }}>
-                <div style={{ padding: "4px 8px", background: "#1a3f6b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#fff" }}>Acute Care Adult — Level 4 Critical Care</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#7fb3e0" }}>Change Healthcare 2025</span>
-                </div>
-                <div style={{ padding: "8px 9px" }}>
-                  {[
-                    { text: "Vasopressor therapy required to maintain MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min — active" },
-                    { text: "Hemodynamic instability requiring continuous ICU monitoring", val: "MAP 54 on admission · Continuous hemodynamic monitoring" },
-                    { text: "Serum lactate ≥2.0 mmol/L indicating tissue hypoperfusion", val: "Lactate 4.2 mmol/L — threshold exceeded 2×" },
-                    { text: "IV crystalloid resuscitation ≥30 mL/kg administered", val: "2,100 mL NS bolus — SEP-1 fluid element complete" },
-                    { text: "Organ dysfunction in ≥2 systems", val: "Cardiovascular (shock) + Renal (AKI Stage II) + CNS (encephalopathy)" },
-                  ].map((c, i) => (
-                    <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
-                      <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
-                      <div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                      </div>
-                    </div>
-                  ))}
-                  <div style={{ marginTop: 5, padding: "4px 7px", background: "#dbeafe", border: "1px solid #93c5fd", fontFamily: "Tahoma", fontSize: 8.5, color: "#1e3a5f", fontWeight: 700 }}>
-                    Determination: All Level 4 criteria met — IP admission medically necessary. Vasopressor dependency alone makes OBS status clinically unsafe.
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Two-Midnight panel */}
             {tab === 'tm' && (
               <div style={{ background: "#f0fdf4" }}>
                 <div style={{ padding: "4px 8px", background: "#065f46", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2737,7 +2657,35 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               </div>
             )}
 
-            {/* MCG panel */}
+            {tab === 'iq' && (
+              <div style={{ background: "#f0f6ff" }}>
+                <div style={{ padding: "4px 8px", background: "#1a3f6b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#fff" }}>Acute Care Adult — Level 4 Critical Care</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#7fb3e0" }}>Change Healthcare 2025</span>
+                </div>
+                <div style={{ padding: "8px 9px" }}>
+                  {[
+                    { text: "Vasopressor therapy required to maintain MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min — active" },
+                    { text: "Hemodynamic instability requiring continuous ICU monitoring", val: "MAP 54 on admission · Continuous hemodynamic monitoring" },
+                    { text: "Serum lactate ≥2.0 mmol/L indicating tissue hypoperfusion", val: "Lactate 4.2 mmol/L — threshold exceeded 2×" },
+                    { text: "IV crystalloid resuscitation ≥30 mL/kg administered", val: "2,100 mL NS bolus — SEP-1 fluid element complete" },
+                    { text: "Organ dysfunction in ≥2 systems", val: "Cardiovascular (shock) + Renal (AKI Stage II) + CNS (encephalopathy)" },
+                  ].map((c, i) => (
+                    <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
+                      <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
+                      <div>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+                      </div>
+                    </div>
+                  ))}
+                  <div style={{ marginTop: 5, padding: "4px 7px", background: "#dbeafe", border: "1px solid #93c5fd", fontFamily: "Tahoma", fontSize: 8.5, color: "#1e3a5f", fontWeight: 700 }}>
+                    Determination: All Level 4 criteria met — IP admission medically necessary.
+                  </div>
+                </div>
+              </div>
+            )}
+
             {tab === 'mcg' && (
               <div style={{ background: "#fffbeb" }}>
                 <div style={{ padding: "4px 8px", background: "#92400e", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2746,15 +2694,9 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                 </div>
                 <div style={{ padding: "8px 9px" }}>
                   {[
-                    { title: "Sepsis w/ Vasopressor",
-                      text: "IV vasoactive medication in use — maximum severity tier (Severity A)",
-                      val: "Norepinephrine active → automatic IP medical necessity, no further criteria needed" },
-                    { title: "AKI in Sepsis",
-                      text: "Sepsis-related renal organ failure with active medication dose adjustment",
-                      val: "Pip/Tazo renally adjusted · Cr monitoring q6–8h · Co-documented with sepsis" },
-                    { title: "CNS Dysfunction",
-                      text: "Sepsis-associated encephalopathy with GCS change and q4h neuro monitoring",
-                      val: "GCS 13 · No structural cause · Document as encephalopathy — not 'confusion'" },
+                    { title: "Sepsis w/ Vasopressor", text: "IV vasoactive medication in use — maximum severity tier (Severity A)", val: "Norepinephrine active → automatic IP medical necessity" },
+                    { title: "AKI in Sepsis", text: "Sepsis-related renal organ failure with active medication dose adjustment", val: "Pip/Tazo renally adjusted · Cr monitoring q6–8h · Co-documented with sepsis" },
+                    { title: "CNS Dysfunction", text: "Sepsis-associated encephalopathy with GCS change and q4h neuro monitoring", val: "GCS 13 · No structural cause · Document as encephalopathy — not 'confusion'" },
                   ].map((c, i) => (
                     <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, paddingBottom: 5, alignItems: "flex-start", borderBottom: i < 2 ? "1px dashed #fcd34d" : "none" }}>
                       <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
@@ -2774,123 +2716,6 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           </div>
         );
       })()}
-      {/* Right: CDI query answer cards */}
-      <div>
-        <DocstribeOverlay title={`CDI Queries — ${answered}/3 Answered · High-Impact Diagnoses Only`} priority={answered < 1 ? "HIGH" : undefined}>
-          {queries.map((q, idx) => (
-            <CDIQueryAnswerCard
-              key={q.key}
-              num={idx + 1}
-              code={q.code}
-              desc={q.desc}
-              type={q.type}
-              question={q.question}
-              options={q.options}
-              dictText={q.dictText}
-              onAnswer={(ans) => recordAnswer(q.key, ans)}
-              answered={answers[q.key]}
-              groundingData={q.grounding}
-            />
-          ))}
-          {/* ── Live DRG Meter — updates as physician answers each query ── */}
-          {(() => {
-            const drg = deriveDRG(answers);
-            return (
-              <div style={{
-                border: `2px solid ${drg.border}`, background: drg.bg,
-                padding: "7px 10px", margin: "6px 0",
-              }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#555", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                    Live DRG — Updates with Each Answer
-                  </span>
-                  <span style={{ fontFamily: "Courier New", fontSize: 9, color: "#888" }}>CMS MS-DRG V43.1</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: drg.color, lineHeight: 1 }}>
-                    DRG {drg.drg}
-                  </div>
-                  <div>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: drg.color }}>{drg.label}</div>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555" }}>Weight: {drg.wt}</div>
-                  </div>
-                </div>
-                {drg.drivers.length > 0 && (
-                  <div style={{ marginTop: 4, fontFamily: "Tahoma", fontSize: 9, color: drg.color }}>
-                    <span style={{ fontWeight: 700 }}>Drivers: </span>{drg.drivers.join(" · ")}
-                  </div>
-                )}
-                {answered === 0 && (
-                  <div style={{ marginTop: 4, fontFamily: "Tahoma", fontSize: 9, color: "#666", fontStyle: "italic" }}>
-                    Answer queries above — DRG will update in real time as each diagnosis is confirmed or declined.
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* ── ICD-10 Code Summary — builds live as queries answered ── */}
-          {(() => {
-            const codes = deriveICDCodes(answers);
-            const docCount = codes.filter(c => c.documented).length;
-            return (
-              <div style={{ border: "1px solid #c4b5fd", background: "#faf7ff", marginBottom: 6, marginTop: 6 }}>
-                <div style={{ padding: "4px 8px", background: "linear-gradient(180deg,#ede9fe,#ddd6fe)", borderBottom: "1px solid #c4b5fd", display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Code Summary</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>— {docCount}/{codes.length} documented</span>
-                  <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 9, color: "#888" }}>CMS MS-DRG V43.1</span>
-                </div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 9.5 }}>
-                  <thead>
-                    <tr style={{ background: "#f3f0ff" }}>
-                      {["ICD-10", "Diagnosis", "CC/MCC", "Source", "Status"].map(h => (
-                        <th key={h} style={{ padding: "2px 6px", textAlign: h === "CC/MCC" || h === "Status" ? "center" : "left", borderBottom: "1px solid #e9d5ff", color: "#5b21b6", fontSize: 8.5, fontWeight: 700 }}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {codes.map((c, i) => (
-                      <tr key={c.code} style={{ background: c.documented ? "#f0fdf4" : i % 2 === 0 ? "#fff" : "#faf7ff" }}>
-                        <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: "#003366" }}>{c.code}</td>
-                        <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#333" }}>{c.desc}</td>
-                        <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
-                          <span style={{ background: c.type === "MCC" ? "#fef2f2" : "#fff7ed", border: `1px solid ${c.type === "MCC" ? "#fca5a5" : "#fed7aa"}`, color: c.type === "MCC" ? "#cc0000" : "#cc6600", fontSize: 8, fontWeight: 700, padding: "0 4px" }}>{c.type}</span>
-                        </td>
-                        <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#666", fontSize: 8.5, fontStyle: c.source.startsWith("CDI") ? "italic" : "normal" }}>{c.source}</td>
-                        <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
-                          {c.documented
-                            ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 8.5 }}>✓ Documented</span>
-                            : <span style={{ color: "#d97706", fontWeight: 600, fontSize: 8.5 }}>⏳ Pending query</span>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
-
-          <div style={{ borderTop: "1px solid #dde4ec", paddingTop: 8, marginTop: 4 }}>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 7 }}>
-              {answered < 1
-                ? "Use Select Response, Write, or Dictate. Each answer updates the DRG live — choose carefully."
-                : `${answered} quer${answered > 1 ? "ies" : "y"} documented · DRG ${deriveDRG(answers).drg} locked at conversion · ${3 - answered} remaining.`}
-            </div>
-            <button onClick={() => setConverted(true)} style={{
-              width: "100%", padding: "9px 8px",
-              background: "linear-gradient(180deg,#003d8c,#002a63)",
-              border: "2px solid #001f4a", color: "#fff",
-              fontSize: 12, fontWeight: 700, fontFamily: "Tahoma",
-              cursor: "pointer", letterSpacing: 0.3, marginBottom: 4,
-            }}>
-              ▶ CONVERT TO INPATIENT — Lock DRG {deriveDRG(answers).drg} · Sign Admission Order
-            </button>
-            <div style={{ fontSize: 8.5, color: "#666", textAlign: "center", fontFamily: "Tahoma" }}>
-              Docstribe auto-submits: InterQual pre-auth · DRG baseline · Case Mgmt alert · Patient IM notification
-            </div>
-          </div>
-        </DocstribeOverlay>
-      </div>
     </div>
   );
 }
@@ -2992,6 +2817,12 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
   const [cdiAnswers, setCdiAnswers] = useState({});
   const [fhirDone, setFhirDone] = useState(false);
 
+  // Auto-advance after 1.5s — simulates overnight results arriving
+  useEffect(() => {
+    const t = setTimeout(() => setFhirDone(true), 1500);
+    return () => clearTimeout(t);
+  }, []);
+
   const recordCdiAnswer = (key, val) => {
     setCdiAnswers(p => ({ ...p, [key]: val }));
     setGlobalAnswers && setGlobalAnswers(prev => ({ ...prev, [key]: val }));
@@ -3068,11 +2899,96 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
     { order: "Strict I&O + daily weights", dx: "Fluid management — medical necessity", sev: "—", action: "✓ Nursing documentation", actionColor: "#059669", done: true },
   ];
 
+  const overnightCards = [
+    {
+      key: "q4",
+      finding: "Urine culture finalized: E. coli ESBL+ >100K CFU/mL · Meropenem: Sensitive",
+      question: "Document UTI (N39.0) as sepsis source and E. coli ESBL+ (B96.20) as causative organism?",
+      yesLabel: "Yes, document",
+      noLabel: "No",
+      onYes: () => recordCdiAnswer('q4', "UTI (N39.0) — primary sepsis source confirmed. E. coli ESBL+ (B96.20) >100K CFU/mL. Meropenem started per sensitivity."),
+      onNo:  () => recordCdiAnswer('q4', "No — declined"),
+    },
+    {
+      key: "q5",
+      finding: "Overnight VBG: pH 7.28 · HCO3 16 mEq/L · Anion gap 18",
+      question: "Add Metabolic Acidosis (E87.2) to A&P as a complication of septic shock?",
+      yesLabel: "Yes, document",
+      noLabel: "No",
+      onYes: () => recordCdiAnswer('q5', "E87.2 Metabolic Acidosis — anion gap acidosis, lactic origin. pH 7.28, HCO3 16, AG 18. Improving with resuscitation."),
+      onNo:  () => recordCdiAnswer('q5', "No — pH abnormality transient, not documenting separately"),
+    },
+    {
+      key: "q6",
+      finding: "Norepinephrine weaned to 0.04 mcg/kg/min · MAP 79 mmHg sustained",
+      question: "Document vasopressor wean with MAP response in today's A&P?",
+      yesLabel: "Confirm",
+      noLabel: "Skip",
+      onYes: () => recordCdiAnswer('q6', "Vasopressor wean documented — Norepinephrine 0.04 mcg/kg/min, MAP 79"),
+      onNo:  () => recordCdiAnswer('q6', "No — skipped"),
+    },
+  ];
+  const overnightAnswered = overnightCards.filter(c => cdiAnswers[c.key]).length;
+
   return (
     <div>
-      <FHIRDay1Feed onComplete={() => setFhirDone(true)} />
-      {fhirDone && <div>
+      {/* Brief FHIR sweep indicator */}
+      {!fhirDone ? (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 120 }}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 28, marginBottom: 8 }}>⟳</div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#1a1a1a", marginBottom: 4 }}>
+              Overnight results received — 3 items need your attention
+            </div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#6b7280" }}>Loading findings…</div>
+          </div>
+        </div>
+      ) : (
+      <div>
+        {/* Header strip */}
+        <div style={{ background: "#faf7ff", border: "1px solid #c4b5fd", borderLeft: "4px solid #7c3aed", padding: "8px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 16 }}>🤖</span>
+          <div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 700, color: "#5b21b6" }}>3 overnight findings need documentation</div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#6b7280", marginTop: 2 }}>
+              04/16/2026 · 06:00 sweep · Culture result + VBG + vasopressor status
+            </div>
+          </div>
+          <div style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 10, color: overnightAnswered === 3 ? "#059669" : "#7c3aed", fontWeight: 700 }}>
+            {overnightAnswered}/3 answered
+          </div>
+        </div>
 
+        {overnightCards.map((card, idx) => (
+          <PhysicianQueryCard
+            key={card.key}
+            num={idx + 4}
+            finding={card.finding}
+            question={card.question}
+            yesLabel={card.yesLabel}
+            noLabel={card.noLabel}
+            answered={cdiAnswers[card.key]}
+            onYes={card.onYes}
+            onNo={card.onNo}
+          />
+        ))}
+
+        {overnightAnswered === 3 && (
+          <div style={{ background: "#ecfdf5", border: "2px solid #059669", padding: "10px 14px", marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ fontSize: 18 }}>✓</span>
+            <div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 700, color: "#065f46" }}>Chart updated — 3 items documented</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#047857", marginTop: 2 }}>
+                Progress note written · DRG {(() => { const ga = globalAnswers || {}; return deriveDRG({ ...ga, ...cdiAnswers }).drg; })()} confirmed · Proceed to ⑤ Outcome →
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      )}
+
+      {/* Hidden data — kept for downstream steps */}
+      {false && <div>
       {/* ═══ ORDERS INTELLIGENCE — Full Lifecycle: Order → FHIR Result → AI Gap ═══ */}
       <DocstribeOverlay title="Orders Intelligence — FHIR Results Received · AI Surfaces Documentation Gaps" priority="HIGH">
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
@@ -3369,72 +3285,72 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
 // ─── STEP 5: Documentation Status Dashboard ──────────────────────────────────
 function DRGDashboardContent({ globalAnswers }) {
   const ga = globalAnswers || {};
-  const currentDRG = deriveDRG(ga);
-  const targetDRG = deriveDRG({ q1: "R65.21", q2: "N17.9 AKI Stage", q3: "G93.41", q4: "UTI (N39.0)", q5: "E87.2 Metabolic Acidosis" });
+  const withDocstribe = deriveDRG(ga);
+  const withoutDocstribe = deriveDRG({});
 
-  // Count documented diagnoses from answers
-  const docCount = Object.keys(ga).length + 3; // baseline 3 (AKI, T2DM, CKD from H&P)
-  const totalDx = 10;
+  // Dollar estimates based on DRG weights × blended Medicare rate (~$13,000/wt)
+  const ratePerWt = 13000;
+  const withAmt = Math.round(parseFloat(withDocstribe.wt) * ratePerWt);
+  const withoutAmt = Math.round(parseFloat(withoutDocstribe.wt) * ratePerWt);
+  const impact = withAmt - withoutAmt;
 
   return (
     <div>
-      {/* DRG status strip — reflects actual CDI answers */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
-        <div style={{ border: `2px solid ${currentDRG.border}`, padding: 10, background: currentDRG.bg }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: currentDRG.color, textTransform: "uppercase", marginBottom: 3 }}>CURRENT DRG — Based on Answers So Far</div>
-          <div style={{ fontFamily: "Courier New", fontSize: 24, fontWeight: 700, color: currentDRG.color, lineHeight: 1 }}>DRG {currentDRG.drg}</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: currentDRG.color, marginTop: 3 }}>{currentDRG.label} · wt {currentDRG.wt}</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#444", marginTop: 4 }}>
-            {Object.keys(ga).length === 0 ? "No CDI queries answered yet — go to Step 3 or Step 4" : `CDI Q${Object.keys(ga).join(", Q")} answered`}
+      {/* Two-card DRG comparison */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+
+        {/* Without CDI */}
+        <div style={{ border: "2px solid #fca5a5", background: "#fef2f2", padding: "14px 16px" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", marginBottom: 6, letterSpacing: 0.5 }}>
+            Without CDI Advisory
+          </div>
+          <div style={{ fontFamily: "Courier New", fontSize: 28, fontWeight: 700, color: "#cc0000", lineHeight: 1, marginBottom: 4 }}>
+            DRG {withoutDocstribe.drg}
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 11, color: "#b91c1c", marginBottom: 4 }}>{withoutDocstribe.label}</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#991b1b", marginBottom: 2 }}>Weight: {withoutDocstribe.wt}</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: "#cc0000", marginTop: 8 }}>
+            ~${withoutAmt.toLocaleString()}
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#9ca3af", marginTop: 2 }}>No CC/MCC documented · Queries unanswered</div>
+        </div>
+
+        {/* With Docstribe */}
+        <div style={{ border: `2px solid ${withDocstribe.border}`, background: withDocstribe.bg, padding: "14px 16px" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: withDocstribe.color, textTransform: "uppercase", marginBottom: 6, letterSpacing: 0.5 }}>
+            With Docstribe
+          </div>
+          <div style={{ fontFamily: "Courier New", fontSize: 28, fontWeight: 700, color: withDocstribe.color, lineHeight: 1, marginBottom: 4 }}>
+            DRG {withDocstribe.drg}
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 11, color: withDocstribe.color, marginBottom: 4 }}>{withDocstribe.label}</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: withDocstribe.color, marginBottom: 2 }}>Weight: {withDocstribe.wt}</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: withDocstribe.color, marginTop: 8 }}>
+            ~${withAmt.toLocaleString()}
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#6b7280", marginTop: 2 }}>
+            {withDocstribe.drivers.join(" · ")}
           </div>
         </div>
-        <div style={{ border: "2px solid #059669", padding: 10, background: "#ecfdf5" }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: "#065f46", textTransform: "uppercase", marginBottom: 3 }}>TARGET DRG — If All Gaps Closed</div>
-          <div style={{ fontFamily: "Courier New", fontSize: 24, fontWeight: 700, color: "#059669", lineHeight: 1 }}>DRG {targetDRG.drg}</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#047857", marginTop: 3 }}>{targetDRG.label} · wt {targetDRG.wt}</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#065f46", marginTop: 4 }}>Answer all CDI queries in Admit + Document and Day 1 Rounds to reach this tier</div>
-        </div>
       </div>
 
-      {/* Documentation completeness */}
-      <div style={{ background: "#f0f4fb", border: "1px solid #003366", padding: "6px 10px", marginBottom: 8 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 5 }}>
-          <AIPulse label="DRG ENGINE LIVE" color="blue" />
-          <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#003366" }}>Documentation Completeness</span>
-          <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#444", marginLeft: "auto" }}>{Math.min(docCount, totalDx)} of {totalDx} diagnoses fully documented</span>
-        </div>
-        <div style={{ height: 12, background: "#d0dce8", border: "1px solid #aab8c8" }}>
-          <div style={{ height: "100%", width: `${Math.min(100, (docCount / totalDx) * 100)}%`, background: "linear-gradient(90deg,#003366,#2563eb)" }} />
-        </div>
-        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555", marginTop: 4 }}>
-          <span style={{ color: "#059669", fontWeight: 700 }}>✓ Baseline (3):</span> AKI (N17.9) · T2DM (E11.65) · CKD (N18.3)
-          {Object.keys(ga).length > 0 && <span style={{ color: "#059669", fontWeight: 700 }}> + CDI queries answered: Q{Object.keys(ga).join(", Q")}</span>}
-          &nbsp;·&nbsp;
-          <span style={{ color: "#cc0000", fontWeight: 700 }}>⚠ Gaps remain:</span> Answer CDI Q1–Q5 in Admit + Document and Day 1 Rounds
-        </div>
+      {/* Impact line */}
+      <div style={{ background: impact > 0 ? "#ecfdf5" : "#f9fafb", border: `1px solid ${impact > 0 ? "#6ee7b7" : "#e5e7eb"}`, padding: "10px 16px", display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ fontFamily: "Tahoma", fontSize: 11, color: "#374151" }}>Impact this encounter:</span>
+        <span style={{ fontFamily: "Courier New", fontSize: 18, fontWeight: 700, color: impact > 0 ? "#059669" : "#6b7280" }}>
+          {impact > 0 ? `+$${impact.toLocaleString()}` : "$0"}
+        </span>
+        {impact === 0 && (
+          <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#9ca3af" }}>
+            Answer CDI questions in ③ and ④ to unlock reimbursement uplift
+          </span>
+        )}
+        {impact > 0 && (
+          <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#047857" }}>
+            ✓ Documentation complete · Claim ready
+          </span>
+        )}
       </div>
-
-      {/* All diagnoses — status table, no revenue column */}
-      <DocstribeOverlay title="Documentation Status — All Active Diagnoses · CMS MS-DRG V43.1">
-        <CernerTable
-          headers={["ICD-10", "Diagnosis", "CC / MCC", "POA", "Documentation Status", "Action"]}
-          rows={[
-            ["R65.21", "Septic Shock", "MCC ⚠", "Y", ga.q1 ? "✅ CDI Q1 Answered" : "⚠ Missing — CDI Q1 (Step 3)", ga.q1 ? "Documented" : "Answer CDI Q1 in Step 3"],
-            ["N17.9", "Acute Kidney Injury", "CC ✓", "Y", ga.q2 ? "✅ CDI Q2 Answered" : "✅ H&P baseline", "—"],
-            ["G93.41", "Metabolic Encephalopathy", "MCC ⚠", "Y", ga.q3 ? "✅ CDI Q3 Answered" : "⚠ Missing — CDI Q3 (Step 3)", ga.q3 ? "Documented" : "Answer CDI Q3 in Step 3"],
-            ["E87.2", "Metabolic Acidosis", "CC ⚠", "Y", ga.q5 ? "✅ CDI Q5 Answered" : "⚠ Missing — CDI Q5 (Step 4)", ga.q5 ? "Documented" : "Answer CDI Q5 in Step 4"],
-            ["J18.9", "CAP / Pneumonia source", "CC", "Y", "✅ CT evidence — add to A&P", "Document in progress note"],
-            ["N39.0", "UTI — sepsis source", "—", "Y", ga.q4 ? "✅ CDI Q4 Answered" : "⚠ Missing — CDI Q4 (Step 4)", ga.q4 ? "Documented" : "Answer CDI Q4 in Step 4"],
-            ["B96.20", "E. coli ESBL+ (organism)", "—", "Y", ga.q4 ? "✅ CDI Q4 Answered" : "⚠ Missing — CDI Q4 (Step 4)", ga.q4 ? "Documented" : "Answer CDI Q4 in Step 4"],
-            ["E11.65", "T2DM w/ hyperglycemia", "CC ✓", "Y", "✅ H&P", "—"],
-            ["N18.3", "CKD Stage 3", "CC ✓", "Y", "✅ H&P", "—"],
-            ["I25.10", "CAD native vessel", "CC ✓", "Y", "✅ H&P", "—"],
-          ]}
-        />
-        <div style={{ marginTop: 8, fontFamily: "Tahoma", fontSize: 9.5, color: "#444", padding: "5px 6px", background: "#fffbeb", border: "1px solid #fcd34d" }}>
-          <strong>Next step:</strong> {Object.keys(ga).length < 5 ? `Answer CDI queries in Admit + Document and Day 1 Rounds — ${5 - Object.keys(ga).length} of 5 queries still pending. The DRG above updates in real time as you answer.` : "All CDI queries answered — proceed to Discharge + Claim to file the claim."}
-        </div>
-      </DocstribeOverlay>
     </div>
   );
 }
@@ -3483,25 +3399,6 @@ function DischargeContent({ globalAnswers }) {
           </div>
         </div>
       </div>
-
-      {/* Final diagnoses table */}
-      <CernerSection title="Final Diagnoses — Locked for Coding · 04/19/2026">
-        <CernerTable
-          headers={["ICD-10", "Diagnosis", "Seq.", "CC/MCC", "POA", "Source", "Denial Risk"]}
-          rows={[
-            ["R65.21", "Septic Shock", "Principal", "MCC", "Y", "CDI Query + A&P", "Low"],
-            ["N17.9", "Acute Kidney Injury II", "Secondary", "CC", "Y", "H&P + CDI", "Low"],
-            ["G93.41", "Metabolic Encephalopathy", "Secondary", "MCC", "Y", "CDI Query", "Low"],
-            ["N39.0", "UTI — sepsis source", "Secondary", "—", "Y", "Culture + CDI", "Low"],
-            ["B96.20", "E. coli ESBL+", "Secondary", "—", "Y", "Urine Cx", "Low"],
-            ["E87.2", "Metabolic Acidosis", "Secondary", "CC", "Y", "VBG + CDI", "Low"],
-            ["J18.9", "CAP (contributing source)", "Secondary", "CC", "Y", "CT + CDI", "Low"],
-            ["E11.65", "T2DM w/ hyperglycemia", "Secondary", "CC", "Y", "H&P", "Low"],
-            ["N18.3", "CKD Stage 3", "Secondary", "CC", "Y", "H&P", "Low"],
-            ["I25.10", "CAD native vessel", "Secondary", "CC", "Y", "H&P", "Low"],
-          ]}
-        />
-      </CernerSection>
 
       {/* Utilization Management */}
       <DocstribeOverlay title="Utilization Management (UM) — Pre-Claim Review">
@@ -3993,7 +3890,7 @@ export default function PowerChartDemo() {
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <WinTabs tabs={contentTabs} active={activeContentTab} onChange={setActiveContentTab} />
             <div style={{ flex: 1, overflow: "auto", background: "#fff", padding: 8 }}>
-              <ContentRouter step={step} section={resolveSection()} globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />
+              <ContentRouter step={step} setStep={setStep} section={resolveSection()} globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />
             </div>
           </div>
         </div>
