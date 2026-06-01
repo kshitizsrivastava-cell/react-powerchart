@@ -2474,6 +2474,10 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   const q1Yes = answers.q1 && answers.q1.includes("R65.21");
   const q2Yes = answers.q2 && answers.q2.includes("N17.9");
   const q3Yes = answers.q3 && answers.q3.includes("G93.41");
+  const p1Yes = answers.p1 && answers.p1.includes("02HV33Z");
+  const p2Yes = answers.p2 && answers.p2.includes("0T9B7ZZ");
+  const diagAnswered = ['q1','q2','q3'].filter(k => answers[k]).length;
+  const pcsAnswered  = ['p1','p2'].filter(k => answers[k]).length;
 
   const noteBlocks = [
     {
@@ -2530,6 +2534,21 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       ],
       style: "added",
     }] : []),
+    ...((p1Yes || p2Yes) ? [{
+      id: "procs",
+      lines: [
+        "Procedures:",
+        ...(p1Yes ? [
+          "  CVC — Right IJ (02HV33Z) · 04/15 17:42",
+          "  Central venous access for vasopressor infusion.",
+        ] : []),
+        ...(p2Yes ? [
+          "  Urinary catheter (0T9B7ZZ) · 04/15 16:50",
+          "  18Fr Foley — AKI monitoring, source isolation.",
+        ] : []),
+      ],
+      style: "added",
+    }] : []),
   ];
 
   const noteStyleMap = {
@@ -2564,6 +2583,28 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       add:      "7. METABOLIC ENCEPHALOPATHY (G93.41) — sepsis-associated.",
       onYes: () => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed"),
       onNo:  () => recordAnswer('q3', "No — mild AMS, not a separate diagnosis"),
+    },
+  ];
+
+  // ICD-10-PCS procedure cards — shown after diagnosis CDI is complete
+  const pcsCards = [
+    {
+      key: "p1",
+      pcsCode: "02HV33Z",
+      evidence: "Procedure note: CVC inserted right internal jugular · 04/15 17:42 · by Dr. Chen (Procedures) · required for Norepinephrine infusion via central access",
+      gap:      "Not in your note — ICD-10-PCS 02HV33Z (Insertion of Infusion Device, Superior Vena Cava, Percutaneous Approach). Required for CLABSI bundle tracking.",
+      add:      "  CVC — Right IJ (02HV33Z) · vasopressor access.",
+      onYes: () => recordAnswer('p1', "02HV33Z CVC insertion confirmed — Right IJ, vasopressor access"),
+      onNo:  () => recordAnswer('p1', "Skip — CVC not documented"),
+    },
+    {
+      key: "p2",
+      pcsCode: "0T9B7ZZ",
+      evidence: "Nursing MAR: Foley catheter 18Fr placed 04/15 16:50 · strict I&O initiated · UO 15 mL/hr × 4h on admit (AKI monitoring + sepsis source isolation)",
+      gap:      "Not in your note — ICD-10-PCS 0T9B7ZZ (Drainage of Bladder, Via Natural or Artificial Opening). Required for CAUTI bundle tracking.",
+      add:      "  Urinary catheter (0T9B7ZZ) · AKI monitoring.",
+      onYes: () => recordAnswer('p2', "0T9B7ZZ urinary catheterization confirmed — AKI monitoring"),
+      onNo:  () => recordAnswer('p2', "Skip — Foley not documented"),
     },
   ];
 
@@ -2606,13 +2647,23 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               </div>
             );
           })}
-          {/* Pending placeholders */}
+          {/* Pending diagnosis placeholders */}
           {converted && cdiCards.filter(c => !answers[c.key]).map(c => (
             <div key={c.key} style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "3px dashed #d1d5db", opacity: 0.45 }}>
               <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>{c.add}</div>
               <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ pending your response</div>
             </div>
           ))}
+          {/* Pending procedure placeholder */}
+          {converted && pcsCards.some(c => !answers[c.key]) && (
+            <div style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "3px dashed #c4b5fd", opacity: 0.45 }}>
+              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>Procedures:</div>
+              {pcsCards.filter(c => !answers[c.key]).map(c => (
+                <div key={c.key} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>{c.add}</div>
+              ))}
+              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ ICD-10-PCS pending</div>
+            </div>
+          )}
         </div>
         {/* DRG footer — live */}
         {converted && (() => {
@@ -2634,7 +2685,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           <span style={{ fontSize: 13 }}>🤖</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
-            {!converted ? "Status Review" : `Note Completion · ${answered}/3 added`}
+            {!converted ? "Status Review" : `Note Completion · ${diagAnswered}/3 dx · ${pcsAnswered}/2 procedures`}
           </span>
           <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
         </div>
@@ -2809,9 +2860,62 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                 );
               })}
 
-              {answered === 3 && (
+              {/* ICD-10-PCS section — shown after all 3 diagnosis CDI answered */}
+              {diagAnswered === 3 && (
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid #e5e7eb" }}>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#6d28d9", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 10, display: "flex", alignItems: "center", gap: 5 }}>
+                    <span>📋</span> ICD-10-PCS — Procedures found in chart
+                  </div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555", marginBottom: 10, lineHeight: 1.5 }}>
+                    Docstribe also found <strong>2 procedures</strong> in chart not yet in your note. These don't shift your DRG but are required for quality bundle compliance.
+                  </div>
+
+                  {pcsCards.map((card) => {
+                    const ans = answers[card.key];
+                    const isYes = ans && ans.includes(card.pcsCode);
+                    const isNo  = ans && !isYes;
+
+                    if (ans) {
+                      return (
+                        <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f5f3ff" : "#f9fafb", border: `1px solid ${isYes ? "#c4b5fd" : "#e5e7eb"}`, marginBottom: 6 }}>
+                          <span style={{ fontSize: 14, flexShrink: 0, color: isYes ? "#7c3aed" : "#9ca3af" }}>{isYes ? "✓" : "–"}</span>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: isYes ? "#5b21b6" : "#9ca3af", textDecoration: isNo ? "line-through" : "none" }}>
+                              {card.pcsCode} — {card.add.trim()}
+                            </div>
+                          </div>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#7c3aed" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 4, lineHeight: 1.5 }}>{card.gap}</div>
+                        <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: "#6b7280", marginBottom: 10, paddingLeft: 8, borderLeft: "2px dashed #d1d5db" }}>
+                          Will add: {card.add}
+                        </div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button onClick={card.onYes} style={{
+                            flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#6d28d9,#5b21b6)",
+                            color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
+                            fontWeight: 700, cursor: "pointer",
+                          }}>+ Add to note</button>
+                          <button onClick={card.onNo} style={{
+                            padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
+                            border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+                          }}>Skip</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {diagAnswered + pcsAnswered === 5 && (
                 <div style={{ marginTop: 10, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
-                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete</div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete — diagnoses + procedures documented</div>
                   <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
                     DRG {deriveDRG(answers).drg} · {deriveDRG(answers).label} · wt {deriveDRG(answers).wt}<br />
                     Proceed to ④ Morning Rounds →
@@ -3617,6 +3721,40 @@ function DRGDashboardContent({ globalAnswers }) {
             ✓ Note complete · Severity accurately documented · Claim ready
           </span>
         )}
+      </div>
+
+      {/* ICD-10-PCS — Procedure Documentation */}
+      <div style={{ border: "1px solid #e5e7eb", background: "#f8fafc", padding: "12px 14px", marginTop: 10 }}>
+        <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#374151", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: "#6d28d9" }}>📋</span> ICD-10-PCS — Procedure Documentation
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+          {[
+            { code: "02HV33Z", label: "CVC Insertion",          desc: "Right IJ · Norepinephrine access",  documented: ga.p1 && !ga.p1.includes("Skip"), bundle: "CLABSI bundle" },
+            { code: "0T9B7ZZ", label: "Urinary Catheterization", desc: "Foley 18Fr · AKI monitoring",        documented: ga.p2 && !ga.p2.includes("Skip"), bundle: "CAUTI bundle" },
+          ].map(p => (
+            <div key={p.code} style={{ padding: "9px 10px", border: `1px solid ${p.documented ? "#c4b5fd" : "#fca5a5"}`, background: p.documented ? "#f5f3ff" : "#fef2f2" }}>
+              <div style={{ fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: p.documented ? "#6d28d9" : "#cc0000" }}>{p.code}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: p.documented ? "#5b21b6" : "#991b1b", fontWeight: 600, marginTop: 2 }}>{p.label}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#6b7280", marginTop: 1 }}>{p.desc}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 8, fontWeight: 700, color: p.documented ? "#6d28d9" : "#d97706", marginTop: 5 }}>
+                {p.documented ? `✓ Documented · ${p.bundle} satisfied` : `⚠ Not in note · ${p.bundle} gap`}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ background: "#eff6ff", border: "1px solid #93c5fd", borderLeft: "4px solid #2563eb", padding: "9px 12px" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#1e3a8a", fontWeight: 700, marginBottom: 4 }}>
+            When ICD-10-PCS shifts the DRG — CMS MS-DRG V43.1
+          </div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#1e40af", lineHeight: 1.7 }}>
+            CVC and Foley are medical support procedures — they don't change <em>this</em> sepsis DRG cluster (871–873).<br />
+            The procedure that does: <strong>Mechanical Ventilation ≥96 consecutive hours</strong> (5A1955Z)<br />
+            → Triggers CMS DRG 870 (Septicemia w/ MV, wt <strong>6.1290</strong>) · estimated <strong>~$79,700</strong><br />
+            vs. current DRG (wt {withDocstribe.wt}) · ~${withAmt.toLocaleString()} =
+            <strong style={{ color: "#059669" }}> +${(Math.round(6.1290 * 13000) - withAmt).toLocaleString()} potential uplift</strong> if MV warranted and documented.
+          </div>
+        </div>
       </div>
     </div>
   );
