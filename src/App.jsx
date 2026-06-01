@@ -2470,370 +2470,358 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   ];
   const answered = Object.keys(answers).length;
 
-  if (converted) return (
-    <div>
-      {/* Conversion confirmed banner */}
-      <div style={{ background: "#ecfdf5", border: "2px solid #059669", padding: "8px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ fontSize: 18 }}>✓</span>
-        <div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#065f46" }}>
-            Status Converted — Patient Now Inpatient · 4W-412 Bed A
-          </div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#047857", marginTop: 2 }}>
-            Admission order signed 04/15/2026 17:30 · Dr. Patel · DRG engine active · Case Mgmt notified
-          </div>
+  // ── Build the living note (left panel) ────────────────────────────────────
+  const q1Yes = answers.q1 && answers.q1.includes("R65.21");
+  const q2Yes = answers.q2 && answers.q2.includes("N17.9");
+  const q3Yes = answers.q3 && answers.q3.includes("G93.41");
+
+  const noteBlocks = [
+    {
+      id: "header",
+      lines: [
+        converted ? "ADMISSION NOTE — Patel, Anil MD" : "OBS NOTE — Patel, Anil MD",
+        "04/15/2026 17:30 · MRN 00000001 · Enc 2026-0415-1847",
+      ],
+      style: "meta",
+    },
+    {
+      id: "base",
+      lines: [
+        "A/P:",
+        "1. Fever 103°F — source unclear. Cultures ordered.",
+        "2. Hypotension MAP 54 — IVF + vasopressor initiated.",
+        "3. Altered mental status — CT head ordered. GCS 13.",
+        "4. Creatinine 2.8 mg/dL (baseline 1.4).",
+      ],
+      style: "normal",
+    },
+    ...(converted ? [{
+      id: "status",
+      lines: [
+        "STATUS: INPATIENT — Two-Midnight criteria met.",
+        "Expected LOS: 4–6 days. Payer: Medicare FFS.",
+      ],
+      style: "status",
+    }] : []),
+    ...(q1Yes ? [{
+      id: "q1",
+      lines: [
+        "5. SEPTIC SHOCK (R65.21) — principal diagnosis.",
+        "   Vasopressor-dependent. Norepi 0.08 mcg/kg/min.",
+        "   Lactate 4.2 mmol/L. Sepsis-3 criteria met.",
+      ],
+      style: "added",
+    }] : []),
+    ...(q2Yes ? [{
+      id: "q2",
+      lines: [
+        "6. ACUTE KIDNEY INJURY, Stage II (N17.9).",
+        "   Creatinine 2.8 from baseline 1.4 (×2 rise, 48h).",
+        "   Prerenal — sepsis-related. Pip/Tazo dose-adjusted.",
+      ],
+      style: "added",
+    }] : []),
+    ...(q3Yes ? [{
+      id: "q3",
+      lines: [
+        "7. METABOLIC ENCEPHALOPATHY (G93.41).",
+        "   GCS 13, oriented ×1. No structural cause on CT.",
+        "   Sepsis-associated. Neuro checks q4h ordered.",
+      ],
+      style: "added",
+    }] : []),
+  ];
+
+  const noteStyleMap = {
+    meta:   { bg: "transparent", border: "transparent", color: "#888", fw: 400 },
+    normal: { bg: "transparent", border: "transparent", color: "#222", fw: 400 },
+    status: { bg: "#eff6ff",     border: "#93c5fd",     color: "#1e40af", fw: 700 },
+    added:  { bg: "#f0fdf4",     border: "#6ee7b7",     color: "#065f46", fw: 400 },
+  };
+
+  // CDI cards for the right panel
+  const cdiCards = [
+    {
+      key: "q1",
+      evidence: "Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min · MAP 54",
+      gap:      "Your note says \"fever + low BP\" — chart confirms vasopressor-dependent Septic Shock",
+      add:      "5. SEPTIC SHOCK (R65.21) — vasopressor-dependent.",
+      onYes: () => recordAnswer('q1', "R65.21 Septic Shock — confirmed"),
+      onNo:  () => recordAnswer('q1', "Uncertain — will reassess"),
+    },
+    {
+      key: "q2",
+      evidence: "Creatinine 2.8 vs. baseline 1.4 — 100% rise in 48h (KDIGO Stage II)",
+      gap:      "Your note says \"elevated creatinine\" — must be staged as AKI II for CC credit",
+      add:      "6. AKI, Stage II (N17.9) — prerenal, sepsis-related.",
+      onYes: () => recordAnswer('q2', "N17.9 AKI Stage II — confirmed, prerenal sepsis-related"),
+      onNo:  () => recordAnswer('q2', "Not an acute injury — chronic change from CKD"),
+    },
+    {
+      key: "q3",
+      evidence: "GCS 13, oriented ×1 · No sedation on MAR · CT head negative",
+      gap:      "Your note says \"confusion\" — needs documented as Metabolic Encephalopathy (G93.41)",
+      add:      "7. METABOLIC ENCEPHALOPATHY (G93.41) — sepsis-associated.",
+      onYes: () => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed"),
+      onNo:  () => recordAnswer('q3', "No — mild AMS, not a separate diagnosis"),
+    },
+  ];
+
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", minHeight: 440, border: "1px solid #e5e7eb" }}>
+
+      {/* ── LEFT: Living Note ─────────────────────────────────────────────── */}
+      <div style={{ borderRight: "1px solid #e5e7eb", display: "flex", flexDirection: "column" }}>
+        {/* Note header */}
+        <div style={{ padding: "8px 14px", background: "#f4f6f8", borderBottom: "1px solid #e5e7eb", display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151" }}>📄 Patient Note</span>
+          <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: converted ? "#059669" : "#d97706", fontWeight: 700 }}>
+            {converted ? "● INPATIENT" : "● OBSERVATION"}
+          </span>
         </div>
-        {(() => {
+        {/* Note body */}
+        <div style={{ padding: "14px 16px", flex: 1, overflowY: "auto" }}>
+          {noteBlocks.map(block => {
+            const s = noteStyleMap[block.style];
+            return (
+              <div key={block.id} style={{
+                marginBottom: 10,
+                paddingLeft: block.style === "added" || block.style === "status" ? 10 : 0,
+                borderLeft: `3px solid ${s.border}`,
+                background: s.bg,
+                paddingTop: block.style !== "normal" && block.style !== "meta" ? 4 : 0,
+                paddingBottom: block.style !== "normal" && block.style !== "meta" ? 4 : 0,
+                paddingRight: block.style !== "normal" && block.style !== "meta" ? 8 : 0,
+              }}>
+                {block.lines.map((line, i) => (
+                  <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: s.color, fontWeight: i === 0 && block.style === "added" ? 700 : s.fw, lineHeight: 1.65 }}>
+                    {line}
+                  </div>
+                ))}
+                {(block.style === "added" || block.style === "status") && (
+                  <div style={{ fontFamily: "Tahoma", fontSize: 8, color: block.style === "status" ? "#1d4ed8" : "#059669", marginTop: 3, opacity: 0.8 }}>
+                    {block.style === "status" ? "⟳ Updated by Docstribe" : "✓ Added to note by Docstribe"}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {/* Pending placeholders */}
+          {converted && cdiCards.filter(c => !answers[c.key]).map(c => (
+            <div key={c.key} style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "3px dashed #d1d5db", opacity: 0.45 }}>
+              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>{c.add}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ pending your response</div>
+            </div>
+          ))}
+        </div>
+        {/* DRG footer — live */}
+        {converted && (() => {
           const drg = deriveDRG(answers);
           return (
-            <div style={{ marginLeft: "auto", textAlign: "right" }}>
-              <div style={{ fontFamily: "Courier New", fontSize: 18, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: drg.color }}>{drg.label} · wt {drg.wt}</div>
+            <div style={{ padding: "7px 14px", background: drg.bg, borderTop: `2px solid ${drg.border}`, display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontFamily: "Courier New", fontSize: 14, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: drg.color }}>{drg.label} · wt {drg.wt}</span>
+              <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Updates as you complete note ↑</span>
             </div>
           );
         })()}
       </div>
 
-      {/* Note completion suggestions */}
-      <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.4 }}>
-        Add to your admission note — AI found in chart:
-      </div>
+      {/* ── RIGHT: Docstribe AI ───────────────────────────────────────────── */}
+      <div style={{ background: "#fafaf9", display: "flex", flexDirection: "column" }}>
+        {/* AI header */}
+        <div style={{ padding: "8px 14px", background: "linear-gradient(135deg,#6d28d9,#4c1d95)", display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 13 }}>🤖</span>
+          <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
+          <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
+            {!converted ? "Status Review" : `Note Completion · ${answered}/3 added`}
+          </span>
+          <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
+        </div>
 
-      <PhysicianQueryCard
-        num={1}
-        finding="Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min active · MAP 54 on admission"
-        question="Septic Shock (R65.21) — your note says 'fever + low BP' but chart confirms vasopressor-dependent septic shock. Add to A&P?"
-        yesLabel="Add to note"
-        noLabel="Skip"
-        answered={answers.q1}
-        onYes={() => recordAnswer('q1', "R65.21 Septic Shock — confirmed")}
-        onNo={() => recordAnswer('q1', "Uncertain — will reassess")}
-      />
-      <PhysicianQueryCard
-        num={2}
-        finding="Creatinine 2.8 mg/dL vs. baseline 1.4 — 100% rise in 48h (KDIGO Stage II)"
-        question="AKI Stage II (N17.9) — note says 'elevated creatinine' but doesn't stage it. Staging required for CC credit. Add to A&P?"
-        yesLabel="Add to note"
-        noLabel="Skip"
-        answered={answers.q2}
-        onYes={() => recordAnswer('q2', "N17.9 AKI Stage II — confirmed, prerenal sepsis-related")}
-        onNo={() => recordAnswer('q2', "Not an acute injury — chronic change from CKD")}
-      />
-      <PhysicianQueryCard
-        num={3}
-        finding="GCS 13, oriented ×1 · No sedation on MAR · No structural cause on CT head"
-        question="Metabolic Encephalopathy (G93.41) — note says 'confusion' which doesn't code. Sepsis-associated, no structural cause. Add to A&P?"
-        yesLabel="Add to note"
-        noLabel="Skip"
-        answered={answers.q3}
-        onYes={() => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed")}
-        onNo={() => recordAnswer('q3', "No — mild AMS, not a separate diagnosis")}
-      />
-
-      {/* Live DRG meter */}
-      {(() => {
-        const drg = deriveDRG(answers);
-        return (
-          <div style={{ border: `2px solid ${drg.border}`, background: drg.bg, padding: "8px 12px", marginTop: 10, marginBottom: 10, display: "flex", alignItems: "center", gap: 14 }}>
-            <div style={{ fontFamily: "Courier New", fontSize: 22, fontWeight: 700, color: drg.color, lineHeight: 1 }}>DRG {drg.drg}</div>
+        <div style={{ padding: "14px 14px", flex: 1, overflowY: "auto" }}>
+          {!converted ? (
+            /* ── Status determination ── */
             <div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: drg.color }}>{drg.label} · wt {drg.wt}</div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555", marginTop: 2 }}>
-                {drg.drivers.join(" · ")}
+              {/* Payer */}
+              <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", padding: "6px 10px", marginBottom: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1e40af", fontWeight: 700 }}>🏥 Medicare FFS detected → Two-Midnight Rule</span>
               </div>
-            </div>
-            <div style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Live — updates as you answer</div>
-          </div>
-        );
-      })()}
 
-      {/* ICD-10 summary — live */}
-      {(() => {
-        const codes = deriveICDCodes(answers);
-        const docCount = codes.filter(c => c.documented).length;
-        return (
-          <div style={{ border: "1px solid #c4b5fd", background: "#faf7ff" }}>
-            <div style={{ padding: "4px 8px", background: "linear-gradient(180deg,#ede9fe,#ddd6fe)", borderBottom: "1px solid #c4b5fd", display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Summary</span>
-              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>— {docCount}/{codes.length} documented</span>
-              <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 9, color: "#888" }}>CMS MS-DRG V43.1</span>
-            </div>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "Tahoma", fontSize: 9.5 }}>
-              <thead>
-                <tr style={{ background: "#f3f0ff" }}>
-                  {["ICD-10", "Diagnosis", "CC/MCC", "Source", "Status"].map(h => (
-                    <th key={h} style={{ padding: "2px 6px", textAlign: h === "CC/MCC" || h === "Status" ? "center" : "left", borderBottom: "1px solid #e9d5ff", color: "#5b21b6", fontSize: 8.5, fontWeight: 700 }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {codes.map((c) => (
-                  <tr key={c.code} style={{ background: c.documented ? "#f0fdf4" : "#fff8ed" }}>
-                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: "#003366" }}>{c.code}</td>
-                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#333" }}>{c.desc}</td>
-                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
-                      <span style={{ background: c.type === "MCC" ? "#fef2f2" : "#fff7ed", border: `1px solid ${c.type === "MCC" ? "#fca5a5" : "#fed7aa"}`, color: c.type === "MCC" ? "#cc0000" : "#cc6600", fontSize: 8, fontWeight: 700, padding: "0 4px" }}>{c.type}</span>
-                    </td>
-                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", color: "#666", fontSize: 8.5, fontStyle: c.source.startsWith("CDI") ? "italic" : "normal" }}>{c.source}</td>
-                    <td style={{ padding: "2px 6px", borderBottom: "1px solid #f0eeff", textAlign: "center" }}>
-                      {c.documented
-                        ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 8.5 }}>✓ Documented</span>
-                        : <span style={{ color: "#d97706", fontWeight: 600, fontSize: 8.5 }}>⏳ Pending</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      })()}
-    </div>
-  );
-
-  return (
-    <div>
-      {/* Note analysis result — what AI found */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
-        {/* Left: already in note */}
-        <div style={{ border: "1px solid #6ee7b7", background: "#f0fdf4", padding: "10px 12px" }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#065f46", textTransform: "uppercase", marginBottom: 8, letterSpacing: 0.4 }}>
-            ✓ Extracted from your note
-          </div>
-          {[
-            { code: "E11.65", label: "T2DM w/ hyperglycemia" },
-            { code: "N18.3",  label: "CKD Stage 3" },
-            { code: "I25.10", label: "CAD" },
-            { code: "N17.9",  label: "Elevated creatinine — staging needed" },
-          ].map(c => (
-            <div key={c.code} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-              <span style={{ fontFamily: "Courier New", fontSize: 8.5, fontWeight: 700, color: "#059669", flexShrink: 0 }}>{c.code}</span>
-              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#065f46" }}>{c.label}</span>
-            </div>
-          ))}
-        </div>
-        {/* Right: missing from note */}
-        <div style={{ border: "1px solid #fca5a5", background: "#fef2f2", padding: "10px 12px" }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", marginBottom: 8, letterSpacing: 0.4 }}>
-            ⚠ Not in note — chart evidence found
-          </div>
-          {[
-            { code: "R65.21", label: "Note says 'fever + low BP' — chart confirms Septic Shock", impact: "MCC" },
-            { code: "N17.9",  label: "Note says 'elevated creatinine' — needs AKI Stage II", impact: "CC" },
-            { code: "G93.41", label: "Note says 'confusion' — needs Metabolic Encephalopathy", impact: "MCC" },
-          ].map(c => (
-            <div key={c.code} style={{ display: "flex", alignItems: "flex-start", gap: 6, marginBottom: 5 }}>
-              <span style={{ fontFamily: "Courier New", fontSize: 8.5, fontWeight: 700, color: "#cc0000", flexShrink: 0, marginTop: 1 }}>{c.code}</span>
-              <div style={{ lineHeight: 1.4 }}>
-                <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7f1d1d" }}>{c.label}</span>
-                <span style={{ marginLeft: 5, fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: "#cc0000", background: "#fef2f2", border: "1px solid #fca5a5", padding: "0 3px" }}>{c.impact}</span>
+              {/* Recommendation */}
+              <div style={{ fontFamily: "Tahoma", fontSize: 10.5, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>
+                Based on chart analysis, this patient meets criteria for <strong>Inpatient admission</strong>:
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* DRG story — what this means clinically */}
-      <div style={{ border: "1px solid #e5e7eb", background: "#fff", marginBottom: 12 }}>
-        <div style={{ padding: "8px 14px", background: "#f9fafb", borderBottom: "1px solid #e5e7eb" }}>
-          <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151" }}>
-            Your note's current severity capture:
-          </span>
-        </div>
-        <div style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 0 }}>
-          {/* Current */}
-          <div style={{ flex: 1, textAlign: "center", padding: "8px 10px", background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 2 }}>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#991b1b", fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>As written</div>
-            <div style={{ fontFamily: "Courier New", fontSize: 20, fontWeight: 700, color: "#cc0000" }}>DRG 872</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#b91c1c", marginTop: 2 }}>Sepsis w/o CC/MCC</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#cc0000", marginTop: 4 }}>~$12,800</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>Severity undercaptured</div>
-          </div>
-          {/* Arrow */}
-          <div style={{ padding: "0 12px", fontFamily: "Tahoma", fontSize: 18, color: "#9ca3af" }}>→</div>
-          {/* Target */}
-          <div style={{ flex: 1, textAlign: "center", padding: "8px 10px", background: "#ecfdf5", border: "2px solid #6ee7b7", borderRadius: 2 }}>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#065f46", fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>With complete note</div>
-            <div style={{ fontFamily: "Courier New", fontSize: 20, fontWeight: 700, color: "#059669" }}>DRG 870</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", marginTop: 2 }}>Sepsis w/ MCC</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#059669", marginTop: 4 }}>~$24,600</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#6b7280", marginTop: 2 }}>Reflects actual severity</div>
-          </div>
-        </div>
-        <div style={{ padding: "6px 14px", background: "#fffbeb", borderTop: "1px solid #fef3c7" }}>
-          <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#78350f" }}>
-            The patient is clinically sicker than the note reflects. Adding 3 diagnoses to your A&P captures the true severity.
-          </span>
-        </div>
-      </div>
-
-      {/* Payer auto-detection badge */}
-      <div style={{ background: "#eff6ff", border: "1px solid #93c5fd", borderLeft: "4px solid #2563eb", padding: "7px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 14 }}>🏥</span>
-        <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#1e40af", fontWeight: 700 }}>
-          Payer detected: Medicare FFS → Two-Midnight Rule applied automatically
-        </span>
-        <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#3b82f6", fontStyle: "italic" }}>
-          via FHIR Coverage · Da Vinci CRD
-        </span>
-      </div>
-
-      {/* Recommendation card */}
-      <div style={{ border: "1px solid #d1d5db", background: "#fff", marginBottom: 12 }}>
-        <div style={{ padding: "9px 14px", borderBottom: "1px solid #e5e7eb", background: "#f9fafb" }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#111827" }}>Admit as Inpatient?</div>
-        </div>
-        <div style={{ padding: "12px 14px" }}>
-          {[
-            "Vasopressor-dependent (Norepinephrine active)",
-            "Expected LOS 4–6 days — Two-Midnight met",
-            "3 organ dysfunctions (renal · circulatory · CNS)",
-          ].map((b, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 7 }}>
-              <span style={{ color: "#059669", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>✓</span>
-              <span style={{ fontFamily: "Tahoma", fontSize: 11, color: "#374151" }}>{b}</span>
-            </div>
-          ))}
-          <div style={{ borderTop: "1px solid #e5e7eb", marginTop: 12, paddingTop: 12, display: "flex", gap: 10, alignItems: "center" }}>
-            <button
-              onClick={() => setConverted(true)}
-              style={{
-                background: "linear-gradient(180deg,#059669,#047857)", color: "#fff",
-                border: "none", padding: "9px 22px", fontFamily: "Tahoma", fontSize: 11,
-                fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
-              }}
-            >
-              ✓ Yes — Convert to Inpatient
-            </button>
-            <button
-              onClick={() => setShowCriteria(v => !v)}
-              style={{
-                background: "#f9fafb", color: "#374151", border: "1px solid #d1d5db",
-                padding: "9px 16px", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
-              }}
-            >
-              {showCriteria ? "▲ Hide criteria" : "▼ See criteria details"}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Collapsible criteria panel */}
-      {showCriteria && (() => {
-        const tab = criteriaTab;
-        const setTab = setCriteriaTab;
-        const tabs = [
-          { id: 'tm',  label: 'Two-Midnight', color: '#059669', activeColor: '#065f46' },
-          { id: 'iq',  label: 'InterQual®',   color: '#1d4ed8', activeColor: '#1a3f6b' },
-          { id: 'mcg', label: 'Milliman MCG', color: '#d97706', activeColor: '#92400e' },
-        ];
-        return (
-          <div style={{ border: "1px solid #aab8c8", marginBottom: 12 }}>
-            <div style={{ display: "flex", borderBottom: "2px solid #aab8c8" }}>
-              {tabs.map(t => (
-                <div key={t.id} onClick={() => setTab(t.id)} style={{
-                  flex: 1, padding: "5px 4px", textAlign: "center", cursor: "pointer",
-                  fontFamily: "Tahoma", fontSize: 9, fontWeight: 700,
-                  background: tab === t.id ? t.activeColor : "#e8eef5",
-                  color: tab === t.id ? "#fff" : "#444",
-                  borderRight: "1px solid #aab8c8",
-                  borderBottom: tab === t.id ? `3px solid ${t.color}` : "none",
-                  transition: "background 0.15s",
-                }}>{t.label}</div>
+              {[
+                { icon: "💊", text: "Vasopressor-dependent — Norepinephrine 0.08 mcg/kg/min active" },
+                { icon: "📅", text: "Expected LOS 4–6 days — Two-Midnight criteria met" },
+                { icon: "🫀", text: "3 organ dysfunctions: renal · circulatory · CNS" },
+              ].map((b, i) => (
+                <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "7px 10px", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 4, marginBottom: 6 }}>
+                  <span style={{ fontSize: 14, flexShrink: 0 }}>{b.icon}</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#374151", lineHeight: 1.5 }}>{b.text}</span>
+                </div>
               ))}
+
+              <div style={{ marginTop: 14, display: "flex", gap: 8 }}>
+                <button
+                  onClick={() => setConverted(true)}
+                  style={{
+                    flex: 1, padding: "10px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                    color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
+                    fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
+                  }}
+                >✓ Convert to Inpatient</button>
+                <button
+                  onClick={() => setShowCriteria(v => !v)}
+                  style={{
+                    padding: "10px 12px", background: "#fff", color: "#6b7280",
+                    border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer",
+                  }}
+                >{showCriteria ? "▲ Hide" : "▼ Criteria"}</button>
+              </div>
+
+              {/* Collapsible criteria */}
+              {showCriteria && (
+                <div style={{ marginTop: 12, border: "1px solid #aab8c8" }}>
+                  <div style={{ display: "flex", borderBottom: "2px solid #aab8c8" }}>
+                    {[
+                      { id: 'tm', label: 'Two-Midnight', ac: '#065f46' },
+                      { id: 'iq', label: 'InterQual®',   ac: '#1a3f6b' },
+                      { id: 'mcg', label: 'MCG',         ac: '#92400e' },
+                    ].map(t => (
+                      <div key={t.id} onClick={() => setCriteriaTab(t.id)} style={{
+                        flex: 1, padding: "5px 4px", textAlign: "center", cursor: "pointer",
+                        fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700,
+                        background: criteriaTab === t.id ? t.ac : "#e8eef5",
+                        color: criteriaTab === t.id ? "#fff" : "#444",
+                        borderRight: "1px solid #aab8c8",
+                      }}>{t.label}</div>
+                    ))}
+                  </div>
+                  {criteriaTab === 'tm' && (
+                    <div style={{ padding: "8px 10px", background: "#f0fdf4" }}>
+                      {[
+                        { text: "≥2 midnights of medically necessary care expected", val: "LOS 4–6 days — septic shock + multi-organ dysfunction" },
+                        { text: "IP-level service intensity required", val: "IV vasopressor + hemodynamic monitoring + serial labs" },
+                        { text: "OBS status clinically unsafe", val: "Vasopressor dependency = explicit contra-indication to OBS" },
+                      ].map((c, i) => (
+                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
+                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                          <div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+                          </div>
+                        </div>
+                      ))}
+                      <div style={{ marginTop: 6 }}>
+                        <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
+                          {attestSigned ? "✓ Attestation Signed" : "Sign Two-Midnight Attestation"}
+                        </CernerBtn>
+                      </div>
+                    </div>
+                  )}
+                  {criteriaTab === 'iq' && (
+                    <div style={{ padding: "8px 10px", background: "#f0f6ff" }}>
+                      {[
+                        { text: "Vasopressor for MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min" },
+                        { text: "Lactate ≥2 mmol/L", val: "4.2 mmol/L — 2× threshold" },
+                        { text: "Organ dysfunction ≥2 systems", val: "Cardiovascular + Renal + CNS" },
+                      ].map((c, i) => (
+                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
+                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                          <div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 600, color: "#1a1a1a" }}>{c.text}</div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {criteriaTab === 'mcg' && (
+                    <div style={{ padding: "8px 10px", background: "#fffbeb" }}>
+                      {[
+                        { title: "Vasopressor use", text: "Maximum severity tier — IP medical necessity automatic" },
+                        { title: "AKI in sepsis", text: "Organ failure + renal dose adjustment required" },
+                        { title: "CNS dysfunction", text: "Sepsis-associated — q4h neuro monitoring required" },
+                      ].map((c, i) => (
+                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
+                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                          <div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700 }}>{c.title}</div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555" }}>{c.text}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-
-            {tab === 'tm' && (
-              <div style={{ background: "#f0fdf4" }}>
-                <div style={{ padding: "4px 8px", background: "#065f46", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#fff" }}>CMS §412.3 — Inpatient Admission Criteria</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#6ee7b7" }}>42 CFR §412.3(d)</span>
-                </div>
-                <div style={{ padding: "8px 9px" }}>
-                  {[
-                    { text: "Physician expects ≥2 midnights of medically necessary hospital care", val: "Expected LOS 4–6 days · Septic shock + multi-organ dysfunction" },
-                    { text: "Admission order placed by responsible physician", val: "Dr. Patel, Anil MD · Signed 04/15/2026 17:30" },
-                    { text: "Complexity of illness requires inpatient-level services", val: "IV vasopressor + hemodynamic monitoring + serial labs — not OBS-capable" },
-                    { text: "Safe/appropriate care cannot be provided in OBS setting", val: "Vasopressor dependency is explicit contra-indication to OBS status" },
-                  ].map((c, i) => (
-                    <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
-                      <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
-                      <div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                      </div>
-                    </div>
-                  ))}
-                  <div style={{ marginTop: 5, padding: "5px 7px", background: "#fff", border: "1px solid #6ee7b7", fontFamily: "Tahoma", fontSize: 9, color: "#333", fontStyle: "italic", lineHeight: 1.6 }}>
-                    <span style={{ fontWeight: 700, color: "#065f46", fontStyle: "normal" }}>Attestation: </span>"I expect this patient will require inpatient hospital care spanning ≥2 midnights based on septic shock with multi-organ dysfunction requiring IV vasopressors, hemodynamic monitoring, and renal function trending. Expected LOS: 4–6 days."
-                  </div>
-                  <div style={{ marginTop: 6 }}>
-                    <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
-                      {attestSigned ? "✓ Attestation Accepted" : "Sign Attestation"}
-                    </CernerBtn>
-                  </div>
-                </div>
+          ) : (
+            /* ── Note completion CDI ── */
+            <div>
+              <div style={{ padding: "6px 10px", background: "#ecfdf5", border: "1px solid #6ee7b7", marginBottom: 14, display: "flex", gap: 8, alignItems: "center" }}>
+                <span style={{ fontSize: 13 }}>✓</span>
+                <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#065f46", fontWeight: 700 }}>Status converted — now completing your note</span>
               </div>
-            )}
 
-            {tab === 'iq' && (
-              <div style={{ background: "#f0f6ff" }}>
-                <div style={{ padding: "4px 8px", background: "#1a3f6b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#fff" }}>Acute Care Adult — Level 4 Critical Care</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#7fb3e0" }}>Change Healthcare 2025</span>
-                </div>
-                <div style={{ padding: "8px 9px" }}>
-                  {[
-                    { text: "Vasopressor therapy required to maintain MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min — active" },
-                    { text: "Hemodynamic instability requiring continuous ICU monitoring", val: "MAP 54 on admission · Continuous hemodynamic monitoring" },
-                    { text: "Serum lactate ≥2.0 mmol/L indicating tissue hypoperfusion", val: "Lactate 4.2 mmol/L — threshold exceeded 2×" },
-                    { text: "IV crystalloid resuscitation ≥30 mL/kg administered", val: "2,100 mL NS bolus — SEP-1 fluid element complete" },
-                    { text: "Organ dysfunction in ≥2 systems", val: "Cardiovascular (shock) + Renal (AKI Stage II) + CNS (encephalopathy)" },
-                  ].map((c, i) => (
-                    <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
-                      <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
-                      <div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 12, lineHeight: 1.6 }}>
+                Your chart evidence supports <strong>3 additional diagnoses</strong> that aren't in your note yet. Each one below will add a line to your A&P on the left.
+              </div>
+
+              {cdiCards.map((card, idx) => {
+                const ans = answers[card.key];
+                const isYes = ans && ans.includes(idx === 0 ? "R65.21" : idx === 1 ? "N17.9" : "G93.41");
+                const isNo  = ans && !isYes;
+
+                if (ans) {
+                  return (
+                    <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isYes ? "#6ee7b7" : "#e5e7eb"}`, marginBottom: 6 }}>
+                      <span style={{ fontSize: 14, flexShrink: 0 }}>{isYes ? "✓" : "–"}</span>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: isYes ? "#065f46" : "#9ca3af", textDecoration: isNo ? "line-through" : "none" }}>{card.add}</div>
                       </div>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
                     </div>
-                  ))}
-                  <div style={{ marginTop: 5, padding: "4px 7px", background: "#dbeafe", border: "1px solid #93c5fd", fontFamily: "Tahoma", fontSize: 8.5, color: "#1e3a5f", fontWeight: 700 }}>
-                    Determination: All Level 4 criteria met — IP admission medically necessary.
+                  );
+                }
+
+                return (
+                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 4, lineHeight: 1.5 }}>{card.gap}</div>
+                    <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: "#6b7280", marginBottom: 10, paddingLeft: 8, borderLeft: "2px dashed #d1d5db" }}>
+                      Will add: {card.add}
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button onClick={card.onYes} style={{
+                        flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
+                        fontWeight: 700, cursor: "pointer",
+                      }}>+ Add to note</button>
+                      <button onClick={card.onNo} style={{
+                        padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
+                        border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+                      }}>Skip</button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {answered === 3 && (
+                <div style={{ marginTop: 10, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete</div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
+                    DRG {deriveDRG(answers).drg} · {deriveDRG(answers).label} · wt {deriveDRG(answers).wt}<br />
+                    Proceed to ④ Morning Rounds →
                   </div>
                 </div>
-              </div>
-            )}
-
-            {tab === 'mcg' && (
-              <div style={{ background: "#fffbeb" }}>
-                <div style={{ padding: "4px 8px", background: "#92400e", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#fff" }}>Milliman Care Guidelines — Acute Care Criteria</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#fcd34d" }}>MCG Health 2025</span>
-                </div>
-                <div style={{ padding: "8px 9px" }}>
-                  {[
-                    { title: "Sepsis w/ Vasopressor", text: "IV vasoactive medication in use — maximum severity tier (Severity A)", val: "Norepinephrine active → automatic IP medical necessity" },
-                    { title: "AKI in Sepsis", text: "Sepsis-related renal organ failure with active medication dose adjustment", val: "Pip/Tazo renally adjusted · Cr monitoring q6–8h · Co-documented with sepsis" },
-                    { title: "CNS Dysfunction", text: "Sepsis-associated encephalopathy with GCS change and q4h neuro monitoring", val: "GCS 13 · No structural cause · Document as encephalopathy — not 'confusion'" },
-                  ].map((c, i) => (
-                    <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, paddingBottom: 5, alignItems: "flex-start", borderBottom: i < 2 ? "1px dashed #fcd34d" : "none" }}>
-                      <span style={{ color: "#059669", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>✓</span>
-                      <div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, marginBottom: 2 }}>{c.title}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#333" }}>{c.text}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#666", fontStyle: "italic", marginTop: 1 }}>{c.val}</div>
-                      </div>
-                    </div>
-                  ))}
-                  <div style={{ marginTop: 4, padding: "4px 7px", background: "#fef3c7", border: "1px solid #fcd34d", fontFamily: "Tahoma", fontSize: 8.5, color: "#78350f", fontWeight: 700 }}>
-                    Severity A — Maximum acuity tier met. IP medical necessity automatic.
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -3048,61 +3036,206 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
   ];
   const overnightAnswered = overnightCards.filter(c => cdiAnswers[c.key]).length;
 
+  // ── Build the living progress note ────────────────────────────────────────
+  const ga = globalAnswers || {};
+  const q4Yes = cdiAnswers.q4 && cdiAnswers.q4.includes("N39.0");
+  const q5Yes = cdiAnswers.q5 && cdiAnswers.q5.includes("E87.2");
+  const q6Yes = cdiAnswers.q6 && cdiAnswers.q6.includes("wean");
+
+  const progressNoteBlocks = [
+    {
+      id: "header",
+      lines: ["PROGRESS NOTE — DAY 1", "04/16/2026 08:15 · Patel, Anil MD · 4W-412"],
+      style: "meta",
+    },
+    {
+      id: "stable",
+      lines: [
+        "SUBJECTIVE: Less confused overnight. Fevers resolved.",
+        "MAP improving on reduced vasopressor.",
+        "",
+        "OBJECTIVE:",
+        "T 37.9°C · HR 94 · BP 118/72 · MAP 79",
+        "Norepi 0.04 mcg/kg/min (weaned from 0.08)",
+        "Lactate 2.1 ↓ · Creatinine 2.6 ↓ · WBC 14.2 ↓",
+        "",
+        "A/P:",
+        "1. Septic Shock — improving. Vasopressor wean ongoing.",
+      ],
+      style: "normal",
+    },
+    ...(q4Yes ? [{
+      id: "q4",
+      lines: [
+        "2. UTI — SEPSIS SOURCE CONFIRMED (N39.0).",
+        "   E. coli ESBL+ >100K CFU/mL (B96.20).",
+        "   De-escalating to Meropenem per sensitivity.",
+      ],
+      style: "added",
+    }] : [{
+      id: "q4-pending",
+      lines: ["2. Infection source — PENDING (culture finalized)."],
+      style: "pending",
+    }]),
+    ...(q5Yes ? [{
+      id: "q5",
+      lines: [
+        "3. METABOLIC ACIDOSIS (E87.2).",
+        "   pH 7.28→7.31, HCO3 16→18. Improving with resuscitation.",
+      ],
+      style: "added",
+    }] : []),
+    ...(q6Yes ? [{
+      id: "q6",
+      lines: [
+        "4. Vasopressor wean — Norepi 0.04 mcg/kg/min.",
+        "   MAP 79 sustained ×2h. Continue wean protocol.",
+      ],
+      style: "added",
+    }] : []),
+  ];
+
+  const noteStyleMap2 = {
+    meta:    { bg: "transparent", border: "transparent", color: "#888", fw: 400 },
+    normal:  { bg: "transparent", border: "transparent", color: "#222", fw: 400 },
+    added:   { bg: "#f0fdf4",     border: "#6ee7b7",     color: "#065f46", fw: 400 },
+    pending: { bg: "#fffbeb",     border: "#fcd34d",     color: "#92400e", fw: 400 },
+  };
+
   return (
     <div>
       {/* Brief FHIR sweep indicator */}
       {!fhirDone ? (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 120 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160 }}>
           <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: 28, marginBottom: 8 }}>⟳</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#1a1a1a", marginBottom: 4 }}>
-              Overnight results received — 3 items need your attention
+            <div style={{ fontSize: 32, marginBottom: 10 }}>⟳</div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#1a1a1a" }}>
+              Receiving overnight results…
             </div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#6b7280" }}>Loading findings…</div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#6b7280", marginTop: 4 }}>Culture · VBG · Vitals</div>
           </div>
         </div>
       ) : (
-      <div>
-        {/* Header strip */}
-        <div style={{ background: "#faf7ff", border: "1px solid #c4b5fd", borderLeft: "4px solid #7c3aed", padding: "8px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 16 }}>🤖</span>
-          <div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 700, color: "#5b21b6" }}>3 overnight findings need documentation</div>
-            <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#6b7280", marginTop: 2 }}>
-              04/16/2026 · 06:00 sweep · Culture result + VBG + vasopressor status
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", minHeight: 400, border: "1px solid #e5e7eb" }}>
+
+          {/* ── LEFT: Progress Note ─────────────────────────────────────── */}
+          <div style={{ borderRight: "1px solid #e5e7eb", display: "flex", flexDirection: "column" }}>
+            <div style={{ padding: "8px 14px", background: "#f4f6f8", borderBottom: "1px solid #e5e7eb", display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151" }}>📄 Progress Note — Day 1</span>
+              <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#059669", fontWeight: 700 }}>● INPATIENT</span>
             </div>
+            <div style={{ padding: "14px 16px", flex: 1 }}>
+              {progressNoteBlocks.map(block => {
+                const s = noteStyleMap2[block.style];
+                return (
+                  <div key={block.id} style={{
+                    marginBottom: 8,
+                    paddingLeft: (block.style === "added" || block.style === "pending") ? 10 : 0,
+                    borderLeft: `3px solid ${s.border}`,
+                    background: s.bg,
+                    paddingTop: (block.style === "added" || block.style === "pending") ? 4 : 0,
+                    paddingBottom: (block.style === "added" || block.style === "pending") ? 4 : 0,
+                    paddingRight: (block.style === "added" || block.style === "pending") ? 8 : 0,
+                  }}>
+                    {block.lines.filter(l => l !== "").map((line, i) => (
+                      <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: s.color, fontWeight: i === 0 && block.style === "added" ? 700 : s.fw, lineHeight: 1.65 }}>
+                        {line}
+                      </div>
+                    ))}
+                    {block.style === "added" && (
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", marginTop: 2, opacity: 0.8 }}>✓ Added to note by Docstribe</div>
+                    )}
+                  </div>
+                );
+              })}
+              {/* Pending placeholders for unanswered */}
+              {overnightCards.filter(c => !cdiAnswers[c.key] && c.key !== "q6").map(c => (
+                <div key={c.key} style={{ marginBottom: 6, paddingLeft: 10, borderLeft: "3px dashed #d1d5db", opacity: 0.4 }}>
+                  <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af" }}>
+                    {c.key === "q4" ? "2. UTI source — awaiting your input…" : "3. Metabolic Acidosis — awaiting your input…"}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {/* DRG footer */}
+            {(() => {
+              const drg = deriveDRG({ ...ga, ...cdiAnswers });
+              return (
+                <div style={{ padding: "7px 14px", background: drg.bg, borderTop: `2px solid ${drg.border}`, display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ fontFamily: "Courier New", fontSize: 14, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: drg.color }}>{drg.label} · wt {drg.wt}</span>
+                  <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Updates as you add to note ↑</span>
+                </div>
+              );
+            })()}
           </div>
-          <div style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 10, color: overnightAnswered === 3 ? "#059669" : "#7c3aed", fontWeight: 700 }}>
-            {overnightAnswered}/3 answered
+
+          {/* ── RIGHT: Docstribe overnight AI ──────────────────────────── */}
+          <div style={{ background: "#fafaf9", display: "flex", flexDirection: "column" }}>
+            <div style={{ padding: "8px 14px", background: "linear-gradient(135deg,#6d28d9,#4c1d95)", display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 13 }}>🤖</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
+                Morning Rounds · {overnightAnswered}/3 added
+              </span>
+              <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
+            </div>
+
+            <div style={{ padding: "14px 14px", flex: 1 }}>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 12, lineHeight: 1.6 }}>
+                Overnight results are in. <strong>3 new findings</strong> should be added to today's progress note:
+              </div>
+
+              {overnightCards.map((card) => {
+                const ans = cdiAnswers[card.key];
+                const isYes = ans && !ans.startsWith("No");
+                const isNo  = ans && ans.startsWith("No");
+
+                if (ans) {
+                  return (
+                    <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isYes ? "#6ee7b7" : "#e5e7eb"}`, marginBottom: 6 }}>
+                      <span style={{ fontSize: 13, flexShrink: 0 }}>{isYes ? "✓" : "–"}</span>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: isYes ? "#065f46" : "#9ca3af", fontWeight: 600, textDecoration: isNo ? "line-through" : "none" }}>
+                          {card.finding.split(" · ")[0]}
+                        </div>
+                      </div>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.finding}</div>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.question}</div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button onClick={card.onYes} style={{
+                        flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
+                        fontWeight: 700, cursor: "pointer",
+                      }}>+ {card.yesLabel}</button>
+                      <button onClick={card.onNo} style={{
+                        padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
+                        border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+                      }}>{card.noLabel}</button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {overnightAnswered === 3 && (
+                <div style={{ marginTop: 8, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Progress note complete</div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
+                    DRG {deriveDRG({ ...ga, ...cdiAnswers }).drg} · {deriveDRG({ ...ga, ...cdiAnswers }).label}<br />
+                    Proceed to ⑤ Outcome →
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
-
-        {overnightCards.map((card, idx) => (
-          <PhysicianQueryCard
-            key={card.key}
-            num={idx + 4}
-            finding={card.finding}
-            question={card.question}
-            yesLabel={card.yesLabel}
-            noLabel={card.noLabel}
-            answered={cdiAnswers[card.key]}
-            onYes={card.onYes}
-            onNo={card.onNo}
-          />
-        ))}
-
-        {overnightAnswered === 3 && (
-          <div style={{ background: "#ecfdf5", border: "2px solid #059669", padding: "10px 14px", marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 18 }}>✓</span>
-            <div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 11, fontWeight: 700, color: "#065f46" }}>Chart updated — 3 items documented</div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#047857", marginTop: 2 }}>
-                Progress note written · DRG {(() => { const ga = globalAnswers || {}; return deriveDRG({ ...ga, ...cdiAnswers }).drg; })()} confirmed · Proceed to ⑤ Outcome →
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
       )}
 
       {/* Hidden data — kept for downstream steps */}
