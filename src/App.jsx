@@ -2549,18 +2549,14 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       ],
       style: "added",
     }] : []),
-    ...((p1Yes || p2Yes) ? [{
+    ...(converted ? [{
       id: "procs",
       lines: [
         "Procedures:",
-        ...(p1Yes ? [
-          "  CVC — Right IJ (02HV33Z) · 04/15 17:42",
-          "  Central venous access for vasopressor infusion.",
-        ] : []),
-        ...(p2Yes ? [
-          "  Urinary catheter (0T9B7ZZ) · 04/15 16:50",
-          "  18Fr Foley — AKI monitoring, source isolation.",
-        ] : []),
+        "  CVC — Right IJ (02HV33Z) · 04/15 17:42",
+        "  Central venous access for vasopressor infusion.",
+        "  Urinary catheter (0T9B7ZZ) · 04/15 16:50",
+        "  18Fr Foley — AKI monitoring, source isolation.",
       ],
       style: "added",
     }] : []),
@@ -2693,16 +2689,6 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ pending your response</div>
             </div>
           ))}
-          {/* Pending procedure placeholder */}
-          {converted && pcsCards.some(c => !answers[c.key]) && (
-            <div style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "3px dashed #c4b5fd", opacity: 0.45 }}>
-              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>Procedures:</div>
-              {pcsCards.filter(c => !answers[c.key]).map(c => (
-                <div key={c.key} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>{c.add}</div>
-              ))}
-              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ ICD-10-PCS pending</div>
-            </div>
-          )}
         </div>
         {/* DRG footer — live */}
         {converted && (() => {
@@ -2724,7 +2710,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           <span style={{ fontSize: 13 }}>🤖</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
-            {!converted ? "Status Review" : `Note Completion · ${diagAnswered}/3 dx · ${pcsAnswered}/2 procedures`}
+            {!converted ? "Status Review" : `Note Completion · ${diagAnswered}/3 added`}
           </span>
           <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
         </div>
@@ -2926,71 +2912,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                 );
               })}
 
-              {/* ICD-10-PCS section — shown after all 3 diagnosis CDI answered */}
               {diagAnswered === 3 && (
-                <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid #e5e7eb" }}>
-                  <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#6d28d9", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 10, display: "flex", alignItems: "center", gap: 5 }}>
-                    <span>📋</span> ICD-10-PCS — Procedures found in chart
-                  </div>
-                  <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#555", marginBottom: 10, lineHeight: 1.5 }}>
-                    Docstribe also found <strong>2 procedures</strong> in chart not yet in your note. These don't shift your DRG but are required for quality bundle compliance.
-                  </div>
-
-                  {pcsCards.map((card) => {
-                    const ans = answers[card.key];
-                    const isYes = ans && ans.includes(card.pcsCode);
-                    const isNo  = ans && !isYes;
-
-                    if (ans) {
-                      return (
-                        <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f5f3ff" : "#f9fafb", border: `1px solid ${isYes ? "#c4b5fd" : "#e5e7eb"}`, marginBottom: 6 }}>
-                          <span style={{ fontSize: 14, flexShrink: 0, color: isYes ? "#7c3aed" : "#9ca3af" }}>{isYes ? "✓" : "–"}</span>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: isYes ? "#5b21b6" : "#9ca3af", textDecoration: isNo ? "line-through" : "none" }}>
-                              {card.pcsCode} — {card.add.trim()}
-                            </div>
-                          </div>
-                          <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#7c3aed" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
-                        {/* Evidence */}
-                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
-                        {/* Question */}
-                        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.gap}</div>
-                        {/* Note preview — purple tint for procedures */}
-                        <div style={{ marginBottom: 12 }}>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#6d28d9", fontWeight: 700, marginBottom: 3, textTransform: "uppercase", letterSpacing: 0.3 }}>
-                            ← if Yes, adds to your note:
-                          </div>
-                          <div style={{ background: "#f5f3ff", border: "1px solid #c4b5fd", borderLeft: "3px solid #7c3aed", padding: "6px 10px" }}>
-                            {card.noteLines.map((line, i) => (
-                              <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: "#5b21b6", fontWeight: i === 0 ? 700 : 400, lineHeight: 1.65 }}>{line}</div>
-                            ))}
-                          </div>
-                        </div>
-                        {/* Yes / No */}
-                        <div style={{ display: "flex", gap: 8 }}>
-                          <button onClick={card.onYes} style={{
-                            flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#6d28d9,#5b21b6)",
-                            color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
-                            fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
-                          }}>Yes</button>
-                          <button onClick={card.onNo} style={{
-                            flex: 1, padding: "8px 0", background: "#fff", color: "#6b7280",
-                            border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 11, cursor: "pointer",
-                          }}>No</button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {diagAnswered + pcsAnswered === 5 && (
                 <div style={{ marginTop: 10, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
                   <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete — diagnoses + procedures documented</div>
                   <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
@@ -3851,8 +3773,8 @@ function DRGDashboardContent({ globalAnswers }) {
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
           {[
-            { code: "02HV33Z", label: "CVC Insertion",          desc: "Right IJ · Norepinephrine access",  documented: ga.p1 && !ga.p1.includes("Skip"), bundle: "CLABSI bundle" },
-            { code: "0T9B7ZZ", label: "Urinary Catheterization", desc: "Foley 18Fr · AKI monitoring",        documented: ga.p2 && !ga.p2.includes("Skip"), bundle: "CAUTI bundle" },
+            { code: "02HV33Z", label: "CVC Insertion",           desc: "Right IJ · Norepinephrine access", documented: true, bundle: "CLABSI bundle" },
+            { code: "0T9B7ZZ", label: "Urinary Catheterization", desc: "Foley 18Fr · AKI monitoring",       documented: true, bundle: "CAUTI bundle" },
           ].map(p => (
             <div key={p.code} style={{ padding: "9px 10px", border: `1px solid ${p.documented ? "#c4b5fd" : "#fca5a5"}`, background: p.documented ? "#f5f3ff" : "#fef2f2" }}>
               <div style={{ fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: p.documented ? "#6d28d9" : "#cc0000" }}>{p.code}</div>
