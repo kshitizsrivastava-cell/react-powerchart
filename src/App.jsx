@@ -139,9 +139,9 @@ function PatientBanner({ step }) {
         ))}
       </div>
 
-      {/* Status + Allergy */}
+      {/* Status + Payer + Allergy */}
       <div style={{
-        display: "flex", flexDirection: "column", gap: 3,
+        display: "flex", flexDirection: "column", gap: 2,
         justifyContent: "center", marginLeft: 10,
       }}>
         <div style={{
@@ -149,6 +149,10 @@ function PatientBanner({ step }) {
           color: "#fff", padding: "1px 8px", borderRadius: 2,
           fontSize: 10, fontWeight: 700, textAlign: "center",
         }}>{status}</div>
+        <div style={{
+          background: "#1d4ed8", color: "#fff", padding: "1px 8px", borderRadius: 2,
+          fontSize: 9, fontWeight: 700, textAlign: "center", letterSpacing: 0.2,
+        }}>🏥 Medicare FFS</div>
         <div style={{
           background: "#fff0f0", border: "1px solid #cc0000", color: "#cc0000",
           padding: "1px 6px", borderRadius: 2, fontSize: 9, fontWeight: 600, textAlign: "center",
@@ -2347,7 +2351,18 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   const [converted, setConverted] = useState(false);
   const [attestSigned, setAttestSigned] = useState(false);
   const [criteriaTab, setCriteriaTab] = useState('tm');
-  const [showCriteria, setShowCriteria] = useState(false);
+  const [showCriteria, setShowCriteria] = useState(true);   // open by default — payer auto-selects criteria
+
+  // Payer → criteria mapping (demo: Medicare FFS always, extendable for other payers)
+  const payerMap = {
+    "Medicare FFS":      { tab: 'tm',  label: "Two-Midnight Rule",   rule: "CMS §412.3",      color: "#065f46", bg: "#ecfdf5", border: "#6ee7b7" },
+    "Medicare Advantage":{ tab: 'iq',  label: "InterQual®",          rule: "Change Healthcare",color: "#1a3f6b", bg: "#eff6ff", border: "#93c5fd" },
+    "UnitedHealthcare":  { tab: 'iq',  label: "InterQual®",          rule: "Change Healthcare",color: "#1a3f6b", bg: "#eff6ff", border: "#93c5fd" },
+    "Aetna":             { tab: 'mcg', label: "Milliman MCG",        rule: "MCG Health",       color: "#92400e", bg: "#fffbeb", border: "#fcd34d" },
+    "Cigna":             { tab: 'mcg', label: "Milliman MCG",        rule: "MCG Health",       color: "#92400e", bg: "#fffbeb", border: "#fcd34d" },
+  };
+  const activePayer = "Medicare FFS";
+  const payer = payerMap[activePayer];
 
   // Sync answers up to global state on every change
   const recordAnswer = (key, val) => {
@@ -2718,120 +2733,136 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           {!converted ? (
             /* ── Status determination ── */
             <div>
-              {/* Payer */}
-              <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", padding: "6px 10px", marginBottom: 14, display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1e40af", fontWeight: 700 }}>🏥 Medicare FFS detected → Two-Midnight Rule</span>
+
+              {/* ── Payer → Criteria auto-selection banner ── */}
+              <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderLeft: "4px solid #2563eb", padding: "9px 12px", marginBottom: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#1e40af", fontWeight: 700 }}>🏥 {activePayer}</span>
+                  <span style={{ color: "#3b82f6", fontSize: 12 }}>→</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff", background: "#2563eb", padding: "2px 10px", borderRadius: 2 }}>
+                    {payer.label}
+                  </span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#fff", background: "#059669", padding: "1px 5px", borderRadius: 2, fontWeight: 700 }}>
+                    AUTO-SELECTED
+                  </span>
+                </div>
+                <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#1d4ed8", lineHeight: 1.6 }}>
+                  Criteria applied per {payer.rule} &nbsp;·&nbsp;
+                  UHC / Aetna / BCBS → InterQual® &nbsp;·&nbsp;
+                  Milliman / MCG payers → MCG Guidelines &nbsp;·&nbsp;
+                  Medicaid → State criteria
+                </div>
               </div>
 
-              {/* Recommendation */}
-              <div style={{ fontFamily: "Tahoma", fontSize: 10.5, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>
-                Based on chart analysis, this patient meets criteria for <strong>Inpatient admission</strong>:
+              {/* ── Admission criteria — always visible, tab auto-set by payer ── */}
+              <div style={{ border: "1px solid #aab8c8", marginBottom: 12 }}>
+                <div style={{ display: "flex", borderBottom: "2px solid #aab8c8" }}>
+                  {[
+                    { id: 'tm',  label: 'Two-Midnight', ac: '#065f46' },
+                    { id: 'iq',  label: 'InterQual®',   ac: '#1a3f6b' },
+                    { id: 'mcg', label: 'MCG',          ac: '#92400e' },
+                  ].map(t => (
+                    <div key={t.id} onClick={() => setCriteriaTab(t.id)} style={{
+                      flex: 1, padding: "5px 4px", textAlign: "center", cursor: "pointer",
+                      fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700,
+                      background: criteriaTab === t.id ? t.ac : "#e8eef5",
+                      color: criteriaTab === t.id ? "#fff" : "#444",
+                      borderRight: "1px solid #aab8c8",
+                      display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
+                    }}>
+                      {t.label}
+                      {t.id === payer.tab && (
+                        <span style={{ fontSize: 7, background: criteriaTab === t.id ? "rgba(255,255,255,0.25)" : "#2563eb", color: "#fff", padding: "0 4px", borderRadius: 2, fontWeight: 700 }}>
+                          AUTO
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {criteriaTab === 'tm' && (
+                  <div style={{ padding: "8px 10px", background: "#f0fdf4" }}>
+                    {[
+                      { text: "≥2 midnights of medically necessary care expected", val: "LOS 4–6 days — septic shock + multi-organ dysfunction" },
+                      { text: "IP-level service intensity required",                val: "IV vasopressor + hemodynamic monitoring + serial labs" },
+                      { text: "OBS status clinically unsafe",                       val: "Vasopressor dependency = explicit contra-indication to OBS" },
+                    ].map((c, i) => (
+                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
+                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                        <div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+                        </div>
+                      </div>
+                    ))}
+                    <div style={{ marginTop: 6 }}>
+                      <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
+                        {attestSigned ? "✓ Attestation Signed" : "Sign Two-Midnight Attestation"}
+                      </CernerBtn>
+                    </div>
+                  </div>
+                )}
+                {criteriaTab === 'iq' && (
+                  <div style={{ padding: "8px 10px", background: "#f0f6ff" }}>
+                    {[
+                      { text: "Vasopressor for MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min" },
+                      { text: "Lactate ≥2 mmol/L",            val: "4.2 mmol/L — 2× threshold" },
+                      { text: "Organ dysfunction ≥2 systems",  val: "Cardiovascular + Renal + CNS" },
+                    ].map((c, i) => (
+                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
+                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                        <div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 600, color: "#1a1a1a" }}>{c.text}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {criteriaTab === 'mcg' && (
+                  <div style={{ padding: "8px 10px", background: "#fffbeb" }}>
+                    {[
+                      { title: "Vasopressor use", text: "Maximum severity tier — IP medical necessity automatic" },
+                      { title: "AKI in sepsis",   text: "Organ failure + renal dose adjustment required" },
+                      { title: "CNS dysfunction", text: "Sepsis-associated — q4h neuro monitoring required" },
+                    ].map((c, i) => (
+                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
+                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
+                        <div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700 }}>{c.title}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555" }}>{c.text}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* ── Recommendation summary ── */}
+              <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 8, lineHeight: 1.5 }}>
+                All criteria met — Inpatient admission appropriate:
               </div>
               {[
                 { icon: "💊", text: "Vasopressor-dependent — Norepinephrine 0.08 mcg/kg/min active" },
-                { icon: "📅", text: "Expected LOS 4–6 days — Two-Midnight criteria met" },
+                { icon: "📅", text: "Expected LOS 4–6 days — Two-Midnight criteria satisfied" },
                 { icon: "🫀", text: "3 organ dysfunctions: renal · circulatory · CNS" },
               ].map((b, i) => (
-                <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "7px 10px", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 4, marginBottom: 6 }}>
-                  <span style={{ fontSize: 14, flexShrink: 0 }}>{b.icon}</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#374151", lineHeight: 1.5 }}>{b.text}</span>
+                <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "6px 10px", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 4, marginBottom: 5 }}>
+                  <span style={{ fontSize: 13, flexShrink: 0 }}>{b.icon}</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.5 }}>{b.text}</span>
                 </div>
               ))}
 
-              <div style={{ marginTop: 14, display: "flex", gap: 8 }}>
+              <div style={{ marginTop: 12 }}>
                 <button
                   onClick={() => setConverted(true)}
                   style={{
-                    flex: 1, padding: "10px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                    width: "100%", padding: "10px 0", background: "linear-gradient(180deg,#059669,#047857)",
                     color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
                     fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
                   }}
                 >✓ Convert to Inpatient</button>
-                <button
-                  onClick={() => setShowCriteria(v => !v)}
-                  style={{
-                    padding: "10px 12px", background: "#fff", color: "#6b7280",
-                    border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer",
-                  }}
-                >{showCriteria ? "▲ Hide" : "▼ Criteria"}</button>
               </div>
-
-              {/* Collapsible criteria */}
-              {showCriteria && (
-                <div style={{ marginTop: 12, border: "1px solid #aab8c8" }}>
-                  <div style={{ display: "flex", borderBottom: "2px solid #aab8c8" }}>
-                    {[
-                      { id: 'tm', label: 'Two-Midnight', ac: '#065f46' },
-                      { id: 'iq', label: 'InterQual®',   ac: '#1a3f6b' },
-                      { id: 'mcg', label: 'MCG',         ac: '#92400e' },
-                    ].map(t => (
-                      <div key={t.id} onClick={() => setCriteriaTab(t.id)} style={{
-                        flex: 1, padding: "5px 4px", textAlign: "center", cursor: "pointer",
-                        fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700,
-                        background: criteriaTab === t.id ? t.ac : "#e8eef5",
-                        color: criteriaTab === t.id ? "#fff" : "#444",
-                        borderRight: "1px solid #aab8c8",
-                      }}>{t.label}</div>
-                    ))}
-                  </div>
-                  {criteriaTab === 'tm' && (
-                    <div style={{ padding: "8px 10px", background: "#f0fdf4" }}>
-                      {[
-                        { text: "≥2 midnights of medically necessary care expected", val: "LOS 4–6 days — septic shock + multi-organ dysfunction" },
-                        { text: "IP-level service intensity required", val: "IV vasopressor + hemodynamic monitoring + serial labs" },
-                        { text: "OBS status clinically unsafe", val: "Vasopressor dependency = explicit contra-indication to OBS" },
-                      ].map((c, i) => (
-                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
-                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                          <div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                          </div>
-                        </div>
-                      ))}
-                      <div style={{ marginTop: 6 }}>
-                        <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
-                          {attestSigned ? "✓ Attestation Signed" : "Sign Two-Midnight Attestation"}
-                        </CernerBtn>
-                      </div>
-                    </div>
-                  )}
-                  {criteriaTab === 'iq' && (
-                    <div style={{ padding: "8px 10px", background: "#f0f6ff" }}>
-                      {[
-                        { text: "Vasopressor for MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min" },
-                        { text: "Lactate ≥2 mmol/L", val: "4.2 mmol/L — 2× threshold" },
-                        { text: "Organ dysfunction ≥2 systems", val: "Cardiovascular + Renal + CNS" },
-                      ].map((c, i) => (
-                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
-                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                          <div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 600, color: "#1a1a1a" }}>{c.text}</div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {criteriaTab === 'mcg' && (
-                    <div style={{ padding: "8px 10px", background: "#fffbeb" }}>
-                      {[
-                        { title: "Vasopressor use", text: "Maximum severity tier — IP medical necessity automatic" },
-                        { title: "AKI in sepsis", text: "Organ failure + renal dose adjustment required" },
-                        { title: "CNS dysfunction", text: "Sepsis-associated — q4h neuro monitoring required" },
-                      ].map((c, i) => (
-                        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
-                          <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                          <div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700 }}>{c.title}</div>
-                            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555" }}>{c.text}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           ) : (
             /* ── Note completion CDI ── */
@@ -2968,6 +2999,52 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                   </div>
                 </div>
               )}
+
+              {/* ── ICD-10 Live Summary Table ── */}
+              {(() => {
+                const codes = deriveICDCodes(answers);
+                const docCount = codes.filter(c => c.documented).length;
+                return (
+                  <div style={{ marginTop: 14, border: "1px solid #c4b5fd" }}>
+                    <div style={{ padding: "6px 10px", background: "linear-gradient(180deg,#ede9fe,#ddd6fe)", borderBottom: "1px solid #c4b5fd", display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Summary</span>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>· {docCount}/{codes.length} documented</span>
+                      <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 8.5, color: "#888" }}>CMS MS-DRG V43.1 · live</span>
+                    </div>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ background: "#f3f0ff" }}>
+                          {["ICD-10", "Diagnosis", "Type", "Source", ""].map(h => (
+                            <th key={h} style={{ padding: "3px 6px", textAlign: "left", borderBottom: "1px solid #e9d5ff", color: "#5b21b6", fontSize: 7.5, fontWeight: 700, fontFamily: "Tahoma", whiteSpace: "nowrap" }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {codes.map(c => (
+                          <tr key={c.code} style={{ background: c.documented ? "#f0fdf4" : "#fffbeb" }}>
+                            <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#003366", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.code}</td>
+                            <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #f0eeff" }}>{c.desc}</td>
+                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>
+                              <span style={{
+                                background: c.type === "MCC" ? "#fef2f2" : "#fff7ed",
+                                border: `1px solid ${c.type === "MCC" ? "#fca5a5" : "#fed7aa"}`,
+                                color: c.type === "MCC" ? "#cc0000" : "#cc6600",
+                                fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma",
+                              }}>{c.type}</span>
+                            </td>
+                            <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8, color: "#666", fontStyle: c.source.startsWith("CDI") ? "italic" : "normal", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.source}</td>
+                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", width: 22 }}>
+                              {c.documented
+                                ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 11 }}>✓</span>
+                                : <span style={{ color: "#d97706", fontSize: 11 }}>⏳</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
