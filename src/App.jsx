@@ -2565,6 +2565,11 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       evidence: "Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min · MAP 54",
       gap:      "Your note says \"fever + low BP\" — chart confirms vasopressor-dependent Septic Shock",
       add:      "5. SEPTIC SHOCK (R65.21) — vasopressor-dependent.",
+      noteLines: [
+        "5. SEPTIC SHOCK (R65.21) — principal diagnosis.",
+        "   Vasopressor-dependent. Norepi 0.08 mcg/kg/min.",
+        "   Lactate 4.2 mmol/L. Sepsis-3 criteria met.",
+      ],
       onYes: () => recordAnswer('q1', "R65.21 Septic Shock — confirmed"),
       onNo:  () => recordAnswer('q1', "Uncertain — will reassess"),
     },
@@ -2573,6 +2578,11 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       evidence: "Creatinine 2.8 vs. baseline 1.4 — 100% rise in 48h (KDIGO Stage II)",
       gap:      "Your note says \"elevated creatinine\" — must be staged as AKI II for CC credit",
       add:      "6. AKI, Stage II (N17.9) — prerenal, sepsis-related.",
+      noteLines: [
+        "6. ACUTE KIDNEY INJURY, Stage II (N17.9).",
+        "   Creatinine 2.8 from baseline 1.4 (×2 rise, 48h).",
+        "   Prerenal — sepsis-related. Pip/Tazo dose-adjusted.",
+      ],
       onYes: () => recordAnswer('q2', "N17.9 AKI Stage II — confirmed, prerenal sepsis-related"),
       onNo:  () => recordAnswer('q2', "Not an acute injury — chronic change from CKD"),
     },
@@ -2581,6 +2591,11 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       evidence: "GCS 13, oriented ×1 · No sedation on MAR · CT head negative",
       gap:      "Your note says \"confusion\" — needs documented as Metabolic Encephalopathy (G93.41)",
       add:      "7. METABOLIC ENCEPHALOPATHY (G93.41) — sepsis-associated.",
+      noteLines: [
+        "7. METABOLIC ENCEPHALOPATHY (G93.41).",
+        "   GCS 13, oriented ×1. No structural cause on CT.",
+        "   Sepsis-associated. Neuro checks q4h ordered.",
+      ],
       onYes: () => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed"),
       onNo:  () => recordAnswer('q3', "No — mild AMS, not a separate diagnosis"),
     },
@@ -2594,6 +2609,11 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       evidence: "Procedure note: CVC inserted right internal jugular · 04/15 17:42 · by Dr. Chen (Procedures) · required for Norepinephrine infusion via central access",
       gap:      "Not in your note — ICD-10-PCS 02HV33Z (Insertion of Infusion Device, Superior Vena Cava, Percutaneous Approach). Required for CLABSI bundle tracking.",
       add:      "  CVC — Right IJ (02HV33Z) · vasopressor access.",
+      noteLines: [
+        "Procedures:",
+        "  CVC — Right IJ (02HV33Z) · 04/15 17:42",
+        "  Central venous access for vasopressor infusion.",
+      ],
       onYes: () => recordAnswer('p1', "02HV33Z CVC insertion confirmed — Right IJ, vasopressor access"),
       onNo:  () => recordAnswer('p1', "Skip — CVC not documented"),
     },
@@ -2603,6 +2623,10 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       evidence: "Nursing MAR: Foley catheter 18Fr placed 04/15 16:50 · strict I&O initiated · UO 15 mL/hr × 4h on admit (AKI monitoring + sepsis source isolation)",
       gap:      "Not in your note — ICD-10-PCS 0T9B7ZZ (Drainage of Bladder, Via Natural or Artificial Opening). Required for CAUTI bundle tracking.",
       add:      "  Urinary catheter (0T9B7ZZ) · AKI monitoring.",
+      noteLines: [
+        "  Urinary catheter (0T9B7ZZ) · 04/15 16:50",
+        "  18Fr Foley — AKI monitoring, source isolation.",
+      ],
       onYes: () => recordAnswer('p2', "0T9B7ZZ urinary catheterization confirmed — AKI monitoring"),
       onNo:  () => recordAnswer('p2', "Skip — Foley not documented"),
     },
@@ -2818,7 +2842,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               </div>
 
               <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 12, lineHeight: 1.6 }}>
-                Your chart evidence supports <strong>3 additional diagnoses</strong> that aren't in your note yet. Each one below will add a line to your A&P on the left.
+                AI found <strong>3 diagnoses</strong> in your chart not yet in your note. Answer Yes or No — the note on the left updates instantly.
               </div>
 
               {cdiCards.map((card, idx) => {
@@ -2833,28 +2857,39 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                       <div style={{ flex: 1 }}>
                         <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: isYes ? "#065f46" : "#9ca3af", textDecoration: isNo ? "line-through" : "none" }}>{card.add}</div>
                       </div>
-                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Yes — added" : "No — skipped"}</span>
                     </div>
                   );
                 }
 
                 return (
                   <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                    {/* Evidence */}
                     <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 4, lineHeight: 1.5 }}>{card.gap}</div>
-                    <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: "#6b7280", marginBottom: 10, paddingLeft: 8, borderLeft: "2px dashed #d1d5db" }}>
-                      Will add: {card.add}
+                    {/* Question */}
+                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.gap}</div>
+                    {/* Note preview — styled exactly like the left-panel "added" block */}
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#059669", fontWeight: 700, marginBottom: 3, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                        ← if Yes, adds to your note:
+                      </div>
+                      <div style={{ background: "#f0fdf4", border: "1px solid #6ee7b7", borderLeft: "3px solid #6ee7b7", padding: "6px 10px" }}>
+                        {card.noteLines.map((line, i) => (
+                          <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: "#065f46", fontWeight: i === 0 ? 700 : 400, lineHeight: 1.65 }}>{line}</div>
+                        ))}
+                      </div>
                     </div>
+                    {/* Yes / No */}
                     <div style={{ display: "flex", gap: 8 }}>
                       <button onClick={card.onYes} style={{
-                        flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
-                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
-                        fontWeight: 700, cursor: "pointer",
-                      }}>+ Add to note</button>
+                        flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
+                        fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
+                      }}>Yes</button>
                       <button onClick={card.onNo} style={{
-                        padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
-                        border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
-                      }}>Skip</button>
+                        flex: 1, padding: "8px 0", background: "#fff", color: "#6b7280",
+                        border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 11, cursor: "pointer",
+                      }}>No</button>
                     </div>
                   </div>
                 );
@@ -2891,21 +2926,32 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
 
                     return (
                       <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                        {/* Evidence */}
                         <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 4, lineHeight: 1.5 }}>{card.gap}</div>
-                        <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, color: "#6b7280", marginBottom: 10, paddingLeft: 8, borderLeft: "2px dashed #d1d5db" }}>
-                          Will add: {card.add}
+                        {/* Question */}
+                        <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.gap}</div>
+                        {/* Note preview — purple tint for procedures */}
+                        <div style={{ marginBottom: 12 }}>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#6d28d9", fontWeight: 700, marginBottom: 3, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                            ← if Yes, adds to your note:
+                          </div>
+                          <div style={{ background: "#f5f3ff", border: "1px solid #c4b5fd", borderLeft: "3px solid #7c3aed", padding: "6px 10px" }}>
+                            {card.noteLines.map((line, i) => (
+                              <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: "#5b21b6", fontWeight: i === 0 ? 700 : 400, lineHeight: 1.65 }}>{line}</div>
+                            ))}
+                          </div>
                         </div>
+                        {/* Yes / No */}
                         <div style={{ display: "flex", gap: 8 }}>
                           <button onClick={card.onYes} style={{
-                            flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#6d28d9,#5b21b6)",
-                            color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
-                            fontWeight: 700, cursor: "pointer",
-                          }}>+ Add to note</button>
+                            flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#6d28d9,#5b21b6)",
+                            color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
+                            fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
+                          }}>Yes</button>
                           <button onClick={card.onNo} style={{
-                            padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
-                            border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
-                          }}>Skip</button>
+                            flex: 1, padding: "8px 0", background: "#fff", color: "#6b7280",
+                            border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 11, cursor: "pointer",
+                          }}>No</button>
                         </div>
                       </div>
                     );
