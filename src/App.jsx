@@ -3071,6 +3071,8 @@ function FHIRDay1Feed({ onComplete }) {
 function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
   const [cdiAnswers, setCdiAnswers] = useState({});
   const [fhirDone, setFhirDone] = useState(false);
+  const [expandedEvidence, setExpandedEvidence] = useState({});
+  const toggleEvidence = (key) => setExpandedEvidence(prev => ({ ...prev, [key]: !prev[key] }));
 
   // Auto-advance after 1.5s — simulates overnight results arriving
   useEffect(() => {
@@ -3159,6 +3161,19 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
       key: "q4",
       finding: "Urine culture finalized: E. coli ESBL+ >100K CFU/mL · Meropenem: Sensitive",
       question: "Your note doesn't name the sepsis source yet. Culture confirms UTI (N39.0) + E. coli ESBL+ (B96.20). Add to today's progress note?",
+      evidence: {
+        source: "Urine Culture (LOINC 630-4) — Finalized 04:47",
+        rows: [
+          { label: "Organism",      value: "E. coli — ESBL Producer",             flag: null },
+          { label: "Colony count",  value: ">100,000 CFU/mL",                      flag: null },
+          { label: "Meropenem",     value: "Sensitive  (MIC ≤1)  ← de-escalate",   flag: "S" },
+          { label: "Pip/Tazo",      value: "Resistant  — discontinue",              flag: "R" },
+          { label: "Ceftriaxone",   value: "Resistant",                             flag: "R" },
+          { label: "Ciprofloxacin", value: "Resistant",                             flag: "R" },
+        ],
+        clinical: "Sepsis source confirmed as UTI. ESBL organism — de-escalation from Pip/Tazo to Meropenem is indicated per sensitivity results.",
+        codes: "N39.0 (UTI — sepsis source)  ·  B96.20 (E. coli — causative organism)",
+      },
       yesLabel: "Add to progress note",
       noLabel: "Skip",
       onYes: () => recordCdiAnswer('q4', "UTI (N39.0) — primary sepsis source confirmed. E. coli ESBL+ (B96.20) >100K CFU/mL. Meropenem started per sensitivity."),
@@ -3168,6 +3183,18 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
       key: "q5",
       finding: "Overnight VBG: pH 7.28 · HCO3 16 mEq/L · Anion gap 18",
       question: "Metabolic Acidosis (E87.2) — overnight VBG shows anion gap acidosis from septic shock. Not yet in your note. Add to progress note?",
+      evidence: {
+        source: "VBG (LOINC 2744-1) — Resulted 03:30",
+        rows: [
+          { label: "pH",           value: "7.28   (ref 7.35–7.45)  ← acidotic",     flag: "L" },
+          { label: "HCO3",         value: "16 mEq/L  (ref 22–28)  ← low",           flag: "L" },
+          { label: "pCO2",         value: "38 mmHg  — appropriate compensation",     flag: null },
+          { label: "Anion gap",    value: "18 mEq/L  (ref <12)  ← elevated AGMA",   flag: "H" },
+          { label: "Lactate",      value: "4.2 → 2.1 mmol/L  — improving ↓",        flag: null },
+        ],
+        clinical: "Anion-gap metabolic acidosis with lactic origin — complication of septic shock. Trending toward correction with IVF resuscitation.",
+        codes: "E87.2 (Metabolic Acidosis) — codeable as CC in DRG grouping",
+      },
       yesLabel: "Add to progress note",
       noLabel: "Skip",
       onYes: () => recordCdiAnswer('q5', "E87.2 Metabolic Acidosis — anion gap acidosis, lactic origin. pH 7.28, HCO3 16, AG 18. Improving with resuscitation."),
@@ -3176,7 +3203,18 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
     {
       key: "q6",
       finding: "Norepinephrine weaned to 0.04 mcg/kg/min · MAP 79 mmHg sustained ×2h",
-      question: "Vasopressor wean with hemodynamic response — clinical progress not documented yet. Add to progress note?",
+      question: "Vasopressor wean with sustained hemodynamic response — clinical progress not yet documented. Add to progress note?",
+      evidence: {
+        source: "MAR + Nursing Flowsheet — 05:45",
+        rows: [
+          { label: "Admit (19:30)",   value: "0.08 mcg/kg/min  ·  MAP 54 mmHg",     flag: null },
+          { label: "Overnight (23:00)", value: "0.06 mcg/kg/min  ·  MAP 68 mmHg ↑", flag: null },
+          { label: "Morning (05:45)", value: "0.04 mcg/kg/min  ·  MAP 79 mmHg ↑",   flag: "S" },
+          { label: "Wean",           value: "50% dose reduction  — hemodynamic response confirmed", flag: null },
+        ],
+        clinical: "Vasopressor wean in progress. MAP ≥65 sustained × 2h — wean protocol eligible. R65.21 (Septic Shock) remains active while any vasopressor is running; remove only when vasopressor-free × 24h.",
+        codes: "R65.21 (Septic Shock) — still active; wean trajectory supports ongoing documentation",
+      },
       yesLabel: "Add to progress note",
       noLabel: "Skip",
       onYes: () => recordCdiAnswer('q6', "Vasopressor wean documented — Norepinephrine 0.04 mcg/kg/min, MAP 79"),
@@ -3354,20 +3392,77 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
                   );
                 }
 
+                const evOpen = !!expandedEvidence[card.key];
                 return (
-                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.finding}</div>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.question}</div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button onClick={card.onYes} style={{
-                        flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
-                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
-                        fontWeight: 700, cursor: "pointer",
-                      }}>+ {card.yesLabel}</button>
-                      <button onClick={card.onNo} style={{
-                        padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
-                        border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
-                      }}>{card.noLabel}</button>
+                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
+                    <div style={{ padding: "12px 12px 10px 12px" }}>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.finding}</div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.question}</div>
+
+                      {/* Evidence toggle */}
+                      <button
+                        onClick={() => toggleEvidence(card.key)}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 4,
+                          background: "none", border: "none", cursor: "pointer",
+                          fontFamily: "Tahoma", fontSize: 8.5, color: "#6b7280",
+                          padding: 0, marginBottom: 10,
+                        }}
+                      >
+                        <span style={{ fontSize: 8, transition: "transform 0.15s", display: "inline-block", transform: evOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
+                        {evOpen ? "Hide evidence" : "See evidence"}
+                      </button>
+
+                      {/* Evidence panel */}
+                      {evOpen && card.evidence && (
+                        <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 3, padding: "9px 10px", marginBottom: 10 }}>
+                          {/* Source header */}
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#475569", fontWeight: 700, marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.4 }}>
+                            🔬 {card.evidence.source}
+                          </div>
+                          {/* Rows table */}
+                          <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 8 }}>
+                            <tbody>
+                              {card.evidence.rows.map((row, ri) => {
+                                const flagColor = row.flag === "S" ? "#059669" : row.flag === "R" ? "#dc2626" : (row.flag === "H" || row.flag === "L") ? "#d97706" : null;
+                                return (
+                                  <tr key={ri} style={{ borderBottom: "1px solid #e2e8f0" }}>
+                                    <td style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#64748b", padding: "3px 6px 3px 0", width: "32%", verticalAlign: "top" }}>{row.label}</td>
+                                    <td style={{ fontFamily: "'Courier New', monospace", fontSize: 8.5, color: "#1e293b", padding: "3px 0", verticalAlign: "top" }}>
+                                      {row.value}
+                                      {row.flag && (
+                                        <span style={{ marginLeft: 5, fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: "#fff", background: flagColor, padding: "1px 5px", borderRadius: 2 }}>
+                                          {row.flag}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                          {/* Clinical narrative */}
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#334155", lineHeight: 1.55, marginBottom: 6 }}>
+                            {card.evidence.clinical}
+                          </div>
+                          {/* ICD codes */}
+                          <div style={{ fontFamily: "'Courier New', monospace", fontSize: 8, color: "#7c3aed", background: "#ede9fe", padding: "4px 8px", borderRadius: 2 }}>
+                            {card.evidence.codes}
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button onClick={card.onYes} style={{
+                          flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
+                          color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
+                          fontWeight: 700, cursor: "pointer",
+                        }}>+ {card.yesLabel}</button>
+                        <button onClick={card.onNo} style={{
+                          padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
+                          border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
+                        }}>{card.noLabel}</button>
+                      </div>
                     </div>
                   </div>
                 );
