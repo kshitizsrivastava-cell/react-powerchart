@@ -3792,10 +3792,7 @@ function DRGDashboardContent({ globalAnswers }) {
               </div>
             ))}
           </div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: "#cc0000", marginTop: 10 }}>
-            ~${withoutAmt.toLocaleString()}
-          </div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#9ca3af", marginTop: 2 }}>No CC/MCC — severity undercaptured</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#9ca3af", marginTop: 10 }}>No CC/MCC — severity undercaptured</div>
         </div>
 
         {/* With Docstribe note additions */}
@@ -3820,28 +3817,29 @@ function DRGDashboardContent({ globalAnswers }) {
               ));
             })()}
           </div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 13, fontWeight: 700, color: withDocstribe.color, marginTop: 10 }}>
-            ~${withAmt.toLocaleString()}
-          </div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#6b7280", marginTop: 2 }}>Reflects actual clinical severity</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#6b7280", marginTop: 10 }}>Reflects actual clinical severity</div>
         </div>
       </div>
 
-      {/* Impact line */}
+      {/* Documentation status line */}
       <div style={{ background: impact > 0 ? "#ecfdf5" : "#f9fafb", border: `1px solid ${impact > 0 ? "#6ee7b7" : "#e5e7eb"}`, padding: "10px 16px", display: "flex", alignItems: "center", gap: 12, marginTop: 2 }}>
-        <div>
-          <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#374151" }}>Reimbursement impact this encounter: </span>
-          <span style={{ fontFamily: "Courier New", fontSize: 18, fontWeight: 700, color: impact > 0 ? "#059669" : "#6b7280", marginLeft: 8 }}>
-            {impact > 0 ? `+$${impact.toLocaleString()}` : "$0"}
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#374151" }}>DRG severity tier:</span>
+          <span style={{ fontFamily: "Courier New", fontSize: 13, fontWeight: 700, color: "#cc0000" }}>
+            {withoutDocstribe.drg} · wt {withoutDocstribe.wt}
+          </span>
+          <span style={{ color: "#9ca3af", fontSize: 14 }}>→</span>
+          <span style={{ fontFamily: "Courier New", fontSize: 13, fontWeight: 700, color: withDocstribe.color }}>
+            {withDocstribe.drg} · wt {withDocstribe.wt}
           </span>
         </div>
         {impact === 0 ? (
           <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#9ca3af", marginLeft: "auto" }}>
-            Complete note additions in ③ Status Determination and ④ Morning Rounds
+            Complete note additions in ③ and ④ to capture full severity
           </span>
         ) : (
           <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", marginLeft: "auto" }}>
-            ✓ Note complete · Severity accurately documented · Claim ready
+            ✓ Severity accurately documented · Claim ready
           </span>
         )}
       </div>
@@ -3873,9 +3871,8 @@ function DRGDashboardContent({ globalAnswers }) {
           <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#1e40af", lineHeight: 1.7 }}>
             CVC and Foley are medical support procedures — they don't change <em>this</em> sepsis DRG cluster (871–873).<br />
             The procedure that does: <strong>Mechanical Ventilation ≥96 consecutive hours</strong> (5A1955Z)<br />
-            → Triggers CMS DRG 870 (Septicemia w/ MV, wt <strong>6.1290</strong>) · estimated <strong>~$79,700</strong><br />
-            vs. current DRG (wt {withDocstribe.wt}) · ~${withAmt.toLocaleString()} =
-            <strong style={{ color: "#059669" }}> +${(Math.round(6.1290 * 13000) - withAmt).toLocaleString()} potential uplift</strong> if MV warranted and documented.
+            → Triggers CMS DRG 870 (Septicemia w/ MV, wt <strong>6.1290</strong>) vs. current wt {withDocstribe.wt} —
+            a significant weight uplift if MV is clinically warranted and documented.
           </div>
         </div>
       </div>
