@@ -1,10 +1,26 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import SmartFhirLive from "./SmartFhirLive";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CERNER POWERCHART — Faithful Desktop Application Replica
 // with Docstribe AI Smart Application Overlay
 // ═══════════════════════════════════════════════════════════════════════════
+
+// ─── Clinical patient context — shared across OpenAI calls ──────────────────
+const PATIENT_CONTEXT = `
+Patient: 68-year-old male. MRN: 00000001. Attending: Dr. Anil Patel, MD.
+Admit: 04/15/2026. Payer: Medicare FFS.
+Chief complaint: Fever, altered mental status, hypotension x6h.
+PMH: Type 2 DM (A1c 8.2), HTN, CKD Stage 3 (baseline Cr 1.4), s/p CABG 2019.
+
+Current clinical picture:
+- Vitals: T 103.2°F, HR 118, BP 82/54 (MAP 54 → 62 post-fluids), RR 26, SpO2 91%, GCS 13
+- Labs: Lactate 4.2 mmol/L, Creatinine 2.8 (baseline 1.4, KDIGO Stage II AKI), WBC 18.4, Procalcitonin 8.7
+- MAR: Norepinephrine 0.08 mcg/kg/min to maintain MAP ≥65, Pip/Tazo 3.375g IV q8h (renal-adjusted), Vancomycin
+- Working diagnosis: Septic Shock (R65.21) secondary to UTI (E. coli ESBL+)
+- Organ dysfunction: Cardiovascular (vasopressor-dependent), Renal (AKI Stage II), CNS (GCS 13, Metabolic Encephalopathy)
+- Expected LOS: 4–6 days. Two-Midnight Rule criteria met. CMS §412.3 applies.
+`.trim();
 
 const STEPS = [
   { id: 0, label: "① OBS Note" },
@@ -409,12 +425,10 @@ function DocstribeOverlay({ title, children, priority, module: moduleName }) {
         <span style={{ fontSize: 10, color: "#1a2e42", flex: 1 }}>{title}</span>
         {priority && (
           <span style={{
-            background: priority === "HIGH" ? "#8b1a1a" : "#7a4a00",
-            color: "#fde8e8",
-            border: `1px solid ${priority === "HIGH" ? "#cc2200" : "#b06000"}`,
-            padding: "0 5px", fontSize: 8.5, fontWeight: 700, fontFamily: "Tahoma",
-            letterSpacing: 0.3,
-          }}>{priority === "HIGH" ? "ALERT" : priority}</span>
+            width: 7, height: 7, borderRadius: "50%",
+            background: priority === "HIGH" ? "#4a90d9" : "#c8a84b",
+            display: "inline-block", flexShrink: 0,
+          }} />
         )}
         <span style={{
           width: 6, height: 6, borderRadius: 3,
@@ -434,7 +448,7 @@ function DocstribeOverlay({ title, children, priority, module: moduleName }) {
 
 // ─── Step Content ───────────────────────────────────────────────────────────
 
-function ContentRouter({ step, setStep, section, globalAnswers, setGlobalAnswers }) {
+function ContentRouter({ step, setStep, section, globalAnswers, setGlobalAnswers, ipConverted, setIpConverted, mrCdiAnswers, setMrCdiAnswers, cdiAdjudications, setCdiAdjudications }) {
   if (section === "workflow") return <WorkflowContent />;
   if (section === "iview" || section === "vitals") return <IViewContent />;
   if (section === "cdi") return step >= 4 ? <CDI2Content /> : <CDI1Content />;
@@ -448,8 +462,8 @@ function ContentRouter({ step, setStep, section, globalAnswers, setGlobalAnswers
   const panels = {
     0: <ObsNoteContent onProceed={() => setStep(1)} />,
     1: <FHIRFeedContent onComplete={() => setStep(2)} />,
-    2: <ConvertToIPContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />,
-    3: <DailyRoundsContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />,
+    2: <ConvertToIPContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} ipConverted={ipConverted} setIpConverted={setIpConverted} cdiAdjudications={cdiAdjudications} setCdiAdjudications={setCdiAdjudications} />,
+    3: <DailyRoundsContent globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} mrCdiAnswers={mrCdiAnswers} setMrCdiAnswers={setMrCdiAnswers} cdiAdjudications={cdiAdjudications} setCdiAdjudications={setCdiAdjudications} />,
     4: <DRGDashboardContent globalAnswers={globalAnswers} />,
     5: <DischargeContent globalAnswers={globalAnswers} />,
   };
@@ -483,10 +497,10 @@ function Step0() {
         />
       </CernerSection>
 
-      <DocstribeOverlay title="Early Sepsis Detection" priority="HIGH">
+      <DocstribeOverlay title="Early Sepsis — Clinical Findings">
         <div style={{ display: "flex", gap: 12 }}>
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, color: "#cc0000", marginBottom: 4 }}>⚠ SIRS Criteria Met (3/4):</div>
+            <div style={{ fontWeight: 700, color: "#003366", marginBottom: 4 }}>SIRS Criteria (3/4):</div>
             <div style={{ fontSize: 10, lineHeight: 1.6, color: "#444" }}>
               ✓ Temperature &gt;100.4°F (103.2°F)<br />
               ✓ Heart Rate &gt;90 bpm (118 bpm)<br />
@@ -495,7 +509,7 @@ function Step0() {
             </div>
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, color: "#cc0000", marginBottom: 4 }}>qSOFA Score: 2/3</div>
+            <div style={{ fontWeight: 700, color: "#003366", marginBottom: 4 }}>qSOFA Score: 2/3</div>
             <div style={{ fontSize: 10, lineHeight: 1.6, color: "#444" }}>
               ✓ Altered mentation (GCS &lt;15)<br />
               ✓ Systolic BP ≤100 mmHg<br />
@@ -503,12 +517,12 @@ function Step0() {
             </div>
           </div>
           <div style={{
-            background: "#fef2f2", border: "1px solid #cc0000", borderRadius: 3,
+            background: "#eff6ff", border: "1px solid #3b82f6", borderRadius: 3,
             padding: 6, minWidth: 160, textAlign: "center",
           }}>
-            <div style={{ fontSize: 9, color: "#991b1b", fontWeight: 600 }}>RECOMMENDATION</div>
-            <div style={{ fontSize: 12, color: "#cc0000", fontWeight: 700, margin: "4px 0" }}>
-              Initiate SEP-1 Bundle
+            <div style={{ fontSize: 9, color: "#1e40af", fontWeight: 600 }}>SUGGESTED ACTION</div>
+            <div style={{ fontSize: 12, color: "#1e40af", fontWeight: 700, margin: "4px 0" }}>
+              SEP-1 Bundle
             </div>
             <div style={{ fontSize: 9, color: "#666" }}>Lactate + Blood Cx STAT<br />Within 3-hour window</div>
           </div>
@@ -563,17 +577,12 @@ A/P: Sepsis likely secondary to UTI vs PNA.
         />
       </CernerSection>
 
-      <DocstribeOverlay title="Documentation Gap Detected" priority="HIGH">
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-          <span style={{ background: "#fbbf24", color: "#000", padding: "1px 6px", borderRadius: 2, fontSize: 10, fontWeight: 700 }}>⚠ GAP</span>
-          <span style={{ fontWeight: 600, color: "#b45309" }}>Severity not documented — impacts DRG assignment</span>
-        </div>
+      <DocstribeOverlay title="Documentation Opportunity">
         <div style={{ fontSize: 11, lineHeight: 1.7, color: "#444" }}>
-          Physician note documents <strong>"Sepsis"</strong> only. Lactate <strong>4.2 mmol/L</strong> with 
-          hypotension requiring IVF resuscitation meets criteria for <strong style={{ color: "#cc0000" }}>Severe Sepsis (R65.20)</strong> or 
-          <strong style={{ color: "#cc0000" }}> Septic Shock (R65.21)</strong>.<br /><br />
-          <strong>DRG Impact:</strong> "Sepsis" alone → DRG 871 (wt 1.4080, ~$10,500). 
-          With severity → DRG 870 (wt 1.8906, ~$28,900). <strong style={{ color: "#059669" }}>Difference: +$18,400</strong>
+          Current note documents <strong>"Sepsis"</strong>. Chart data — Lactate <strong>4.2 mmol/L</strong> with
+          vasopressor-dependent hypotension — may support documenting <strong>Severe Sepsis (R65.20)</strong> or
+          <strong> Septic Shock (R65.21)</strong> more specifically in your A&P.<br /><br />
+          <span style={{ color: "#555" }}>Adding diagnostic specificity improves DRG grouping accuracy — "Septic Shock" reflects higher clinical acuity and ensures documentation matches the level of care being provided (DRG 871 → 870).</span>
         </div>
       </DocstribeOverlay>
     </div>
@@ -586,45 +595,84 @@ function Step2() { return <CDI1Content />; }
 function CDI1Content() {
   return (
     <div>
-      <DocstribeOverlay title="CDI Query #1 — Physician Documentation Request" priority="HIGH">
-        <div style={{
-          background: "#fff", border: "1px solid #c4b5fd", borderRadius: 3,
-          padding: 8, marginBottom: 8,
-        }}>
-          <div style={{ fontSize: 10, fontWeight: 700, color: "#5b21b6", marginBottom: 6, textTransform: "uppercase" }}>
-            Queries for Dr. A. Patel — Encounter 2026-0415-1847
-          </div>
-
-          <QueryBlock num="1"
-            text={<>Patient has Lactate of <B>4.2 mmol/L</B> and hypotension (BP 82/54) requiring IV fluid resuscitation. Does the clinical picture support a diagnosis of <B>Severe Sepsis (R65.20)</B> or <B>Septic Shock (R65.21)</B>?</>}
-          />
-          <QueryBlock num="2"
-            text={<>Creatinine elevated to <B>2.8 mg/dL</B> from baseline of 1.4 mg/dL. Does this represent <B>Acute Kidney Injury (N17.9)</B> as organ dysfunction secondary to sepsis?</>}
-          />
-          <QueryBlock num="3"
-            text={<>Altered mental status with GCS 13. Is this consistent with <B>Sepsis-Associated Encephalopathy (G93.41)</B>?</>}
-          />
+      <DocstribeOverlay title="Suggested documentation · Dr. A. Patel · Enc 2026-0415-1847">
+        <div style={{ fontSize: 10, color: "#555", lineHeight: 1.6, marginBottom: 10 }}>
+          Your note describes the clinical signals. Based on those signals and chart data,
+          these diagnoses can now be formally documented. Each is directly supported by
+          what is already in the chart.
         </div>
 
-        <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginBottom: 4 }}>
-          PROJECTED IMPACT IF DOCUMENTED:
-        </div>
-        <CernerTable
-          headers={["ICD-10", "Diagnosis", "Type", "DRG Impact", "Revenue Impact"]}
-          rows={[
-            ["R65.21", "Septic Shock", "MCC", "871 → 870", "+$18,400"],
-            ["N17.9", "Acute Kidney Injury", "CC", "Adds CC", "+$4,200"],
-            ["G93.41", "Metabolic Encephalopathy", "MCC", "Adds MCC", "+$8,900"],
-          ]}
+        <ScenarioCard
+          code="R65.21" desc="Septic Shock" type="MCC"
+          fromNote={<>Your note documents: <em>"fever, hypotension MAP 54, vasopressor initiated"</em></>}
+          inChart="Lactate 4.2 mmol/L · qSOFA 3/3 · Norepi 0.08 mcg/kg/min · MAP 54 despite 30 mL/kg IVF"
+          suggested="Septic Shock (R65.21) — vasopressor-dependent hypotension despite adequate resuscitation. Norepinephrine 0.08 mcg/kg/min to maintain MAP ≥65. Lactate 4.2 mmol/L. Sepsis-3 criteria met."
+          drgNote="Formalises the clinical picture — signals already in your note support this diagnosis"
+        />
+        <ScenarioCard
+          code="N17.9" desc="Acute Kidney Injury, Stage II" type="CC"
+          fromNote={<>Your note documents: <em>"elevated creatinine, Cr 2.8 (baseline 1.4)"</em></>}
+          inChart="Cr 2.8 from baseline 1.4 — 100% rise in 48h · KDIGO Stage II threshold met · UO 15 mL/hr"
+          suggested="Acute Kidney Injury, Stage II (N17.9) — creatinine 2.8 from baseline 1.4 (KDIGO Stage II). Prerenal etiology, monitoring with resuscitation. Pip/Tazo renally dose-adjusted."
+          drgNote="Formally names what is already present in the chart — staging is required for accurate coding"
+        />
+        <ScenarioCard
+          code="G93.41" desc="Metabolic Encephalopathy" type="MCC"
+          fromNote={<>Your note documents: <em>"altered mental status, GCS 13, oriented ×1"</em></>}
+          inChart="GCS 13 · oriented ×1 · No sedation on MAR · CT head: no structural cause"
+          suggested="Metabolic Encephalopathy (G93.41) — GCS 13, oriented ×1. CT head negative. No sedating medications. Consistent with metabolic cause in the setting of acute illness."
+          drgNote="Converts an observed finding into a codeable, documented diagnosis"
         />
 
-        <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "flex-end" }}>
-          <CernerBtn primary>Accept & Document</CernerBtn>
-          <CernerBtn>Modify</CernerBtn>
-          <CernerBtn>Defer</CernerBtn>
-          <CernerBtn>Why This?</CernerBtn>
+        <div style={{ fontSize: 9.5, color: "#888", marginTop: 6, fontStyle: "italic" }}>
+          To respond to these suggestions, open the Status Determination section.
         </div>
       </DocstribeOverlay>
+    </div>
+  );
+}
+
+function ScenarioCard({ code, desc, type, fromNote, inChart, suggested, drgNote }) {
+  const [expanded, setExpanded] = useState(false);
+  const typeColor = type === "MCC" ? "#7f1d1d" : "#92400e";
+  const typeBg = type === "MCC" ? "#fee2e2" : "#fef3c7";
+  return (
+    <div style={{
+      border: "1px solid #e5e7eb", marginBottom: 8,
+      background: "#fff", borderRadius: 3,
+    }}>
+      {/* Card header */}
+      <div style={{
+        padding: "6px 10px", borderBottom: "1px solid #f3f4f6",
+        display: "flex", alignItems: "center", gap: 6,
+      }}>
+        <span style={{ fontFamily: "Courier New", fontSize: 9.5, fontWeight: 700, color: "#003366" }}>{code}</span>
+        <span style={{ fontSize: 10, color: "#222", flex: 1 }}>{desc}</span>
+        <span style={{ background: typeBg, color: typeColor, fontSize: 8, fontWeight: 700, padding: "1px 5px", borderRadius: 2 }}>{type}</span>
+      </div>
+      {/* Evidence rows */}
+      <div style={{ padding: "6px 10px 4px 10px" }}>
+        <div style={{ fontSize: 9.5, color: "#374151", marginBottom: 4, lineHeight: 1.5 }}>
+          <span style={{ fontWeight: 600, color: "#003366" }}>From your note: </span>{fromNote}
+        </div>
+        <div style={{ fontSize: 9.5, color: "#374151", marginBottom: 5, lineHeight: 1.5 }}>
+          <span style={{ fontWeight: 600, color: "#003366" }}>Also in chart: </span>
+          <span style={{ color: "#555" }}>{inChart}</span>
+        </div>
+        {expanded && (
+          <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 2, padding: "5px 8px", marginBottom: 5 }}>
+            <div style={{ fontSize: 8.5, color: "#059669", fontWeight: 600, marginBottom: 2 }}>Suggested note addition:</div>
+            <div style={{ fontFamily: "Courier New", fontSize: 9.5, color: "#065f46", lineHeight: 1.6 }}>{suggested}</div>
+            <div style={{ fontSize: 8, color: "#888", marginTop: 3, fontStyle: "italic" }}>{drgNote}</div>
+          </div>
+        )}
+        <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+          <CernerBtn onClick={() => setExpanded(e => !e)}>
+            {expanded ? "Hide preview" : "Preview addition"}
+          </CernerBtn>
+          <span style={{ fontSize: 9, color: "#9ca3af" }}>or respond in Status Determination →</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -634,122 +682,163 @@ function Step3() { return <TwoMidnightContent />; }
 
 function TwoMidnightContent() {
   const [attestSigned, setAttestSigned] = useState(false);
+  const [riskInserted, setRiskInserted] = useState(false);
 
-  const criteria = [
+  const criteriaLinked = [
     {
       num: 1, label: "Physician Expectation",
-      rule: "Did the admitting physician reasonably expect the patient to need hospital care crossing 2 midnights?",
-      evidence: "Vasopressor-dependent septic shock + multi-organ dysfunction. Admitted 04/15 at 16:47. Expected LOS 4–6 days based on clinical trajectory.",
-      met: true,
+      sources: [
+        { label: "Docstribe — clinical progression assessment", color: "#5b21b6", bg: "#f5f3ff" },
+      ],
+      fromNote: "Based on vasopressor dependency, pending cultures (12–48h), minimum 5-day IV antibiotic course, and AKI monitoring — expected inpatient stay of 4–6 days",
+      documented: true,
     },
     {
       num: 2, label: "Medical Necessity",
-      rule: "Was hospital-level care medically necessary — not custodial, social, or routine monitoring?",
-      evidence: "IV vasopressors (norepinephrine), IV broad-spectrum antibiotics, hemodynamic monitoring, and continuous renal function trending — all require acute inpatient resources.",
-      met: true,
+      sources: [
+        { label: "Orders", color: "#065f46", bg: "#f0fdf4" },
+        { label: "Physician Note — A&P", color: "#1e40af", bg: "#eff6ff" },
+        { label: "MAR", color: "#5b21b6", bg: "#f5f3ff" },
+      ],
+      fromNote: "\"Pip/Tazo IV started · If MAP <65 → Norepinephrine · SEP-1 bundle initiated\"",
+      documented: true,
     },
     {
       num: 3, label: "Severity of Illness",
-      rule: "How acutely ill was the patient? Unstable vitals, organ dysfunction, high-risk comorbidities, worsening labs.",
-      evidence: "MAP 58 mmHg (vasopressor-dependent), Lactate 4.2 mmol/L, Creatinine 2.8 (AKI Stage II from 1.4 baseline), GCS 13, SOFA Score 8, T2DM + CKD 3 comorbidities.",
-      met: true,
+      sources: [
+        { label: "Vitals", color: "#c2410c", bg: "#fff7ed" },
+        { label: "Lab: Lactate 4.2 · Cr 2.8", color: "#0e7490", bg: "#ecfeff" },
+        { label: "Physician Note — Objective", color: "#1e40af", bg: "#eff6ff" },
+      ],
+      fromNote: "\"MAP 58, Lactate 4.2, Creatinine 2.8, GCS 13\"",
+      documented: true,
     },
     {
       num: 4, label: "Intensity of Service",
-      rule: "Did the patient require hospital-level interventions? IV meds, frequent monitoring, oxygen escalation, dialysis, procedures.",
-      evidence: "Norepinephrine gtt, Pip/Tazo IV q8h (renal-adjusted), hourly vitals + telemetry, Foley for hourly UO, serial lactates, BMP q6h, fluid resuscitation 30 mL/kg.",
-      met: true,
+      sources: [
+        { label: "MAR — Norepi gtt active", color: "#5b21b6", bg: "#f5f3ff" },
+        { label: "Orders — q1h vitals, Foley", color: "#065f46", bg: "#f0fdf4" },
+        { label: "Physician Note — A&P", color: "#1e40af", bg: "#eff6ff" },
+      ],
+      fromNote: "\"Vancomycin + Pip/Tazo IV · hourly UO · hemodynamic monitoring\"",
+      documented: true,
     },
     {
       num: 5, label: "Risk of Deterioration",
-      rule: "Was there a reasonable risk the patient could worsen if not managed in hospital — even if they improved faster than expected?",
-      evidence: "Septic shock without vasopressors = risk of circulatory collapse. AKI untreated = risk of dialysis requirement. Encephalopathy = airway risk. All required inpatient monitoring.",
-      met: true,
+      sources: [
+        { label: "Lab: Lactate 4.2 · persistent", color: "#0e7490", bg: "#ecfeff" },
+        { label: "MAR — vasopressor-dependent", color: "#5b21b6", bg: "#f5f3ff" },
+      ],
+      fromNote: null,
+      inChart: "Vasopressor dependency persists · AKI Stage II (dialysis risk if untreated) · GCS 13 (airway concern)",
+      suggested: "Patient at risk of hemodynamic collapse without inpatient vasopressor management, hemodynamic monitoring, and serial organ function trending.",
     },
     {
       num: 6, label: "Expected Course of Care",
-      rule: "Did the documented plan logically require care spanning 2+ midnights? Cultures pending, IV therapy ongoing, procedure tomorrow.",
-      evidence: "Blood/urine cultures pending (12–48h), IV antibiotics ongoing (minimum 5–7 day course), vasopressor wean monitoring, AKI recovery trending, GI consult pending.",
-      met: true,
+      sources: [
+        { label: "Lab Orders — cultures pending", color: "#0e7490", bg: "#ecfeff" },
+        { label: "Physician Note — A&P", color: "#1e40af", bg: "#eff6ff" },
+      ],
+      fromNote: "\"Blood Cx ×2 drawn · 5-7 day antibiotic course · AKI trending q6h\"",
+      documented: true,
     },
   ];
 
   return (
     <div>
-      <DocstribeOverlay title="Two-Midnight Rule — Inpatient Admission Eligibility Verification">
+      <DocstribeOverlay title="Two-Midnight Rule — Documentation Review">
 
-        {/* Rule definition */}
+        {/* Rule reference */}
         <div style={{
           background: "#e8eef5", border: "1px solid #aab8d0", borderLeft: "4px solid #003366",
-          padding: "8px 10px", marginBottom: 10,
+          padding: "7px 10px", marginBottom: 10,
         }}>
-          <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.5 }}>
-            CMS §412.3 — What the Two-Midnight Rule Actually Says
+          <div style={{ fontSize: 9.5, fontWeight: 700, color: "#003366", marginBottom: 3 }}>
+            CMS §412.3 — Physician's documented expectation is the benchmark
           </div>
-          <div style={{ fontSize: 10, color: "#2a3a4a", lineHeight: 1.7 }}>
-            Medicare covers an inpatient admission when the admitting physician — based on complex medical factors documented in the chart — <strong>reasonably expects the patient to require hospital care spanning at least two midnights.</strong> The physician's documented expectation is the benchmark, not the actual length of stay. A patient who improves and is discharged before two midnights can still be correctly admitted as inpatient if the physician's expectation at the time of admission was medically justified.
+          <div style={{ fontSize: 9.5, color: "#2a3a4a", lineHeight: 1.6 }}>
+            Medicare covers inpatient admission when the physician <strong>reasonably expects care spanning at least two midnights</strong> — based on medical factors documented in the chart. Below is how your current documentation maps to each criterion.
           </div>
         </div>
 
-        {/* 6 criteria cards */}
-        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#003366", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 }}>
-          Verification Checklist — Rajesh Sharma · Admit 04/15/2026
+        {/* Criteria — note-evidence linked */}
+        <div style={{ fontSize: 9.5, color: "#555", marginBottom: 8 }}>
+          Rajesh Sharma · Admit 04/15/2026 · reviewed against your H&P and A&P
         </div>
-        {criteria.map(c => (
+        {criteriaLinked.map(c => (
           <div key={c.num} style={{
-            display: "grid", gridTemplateColumns: "22px 1fr auto",
-            gap: 0, border: "1px solid #d0d8e4", marginBottom: 5,
-            background: "#fafcff",
+            border: `1px solid ${c.documented || riskInserted && c.num === 5 ? "#86efac" : "#e5e7eb"}`,
+            marginBottom: 6, background: "#fff", borderRadius: 2,
           }}>
             <div style={{
-              background: c.met ? "#003366" : "#991b1b",
-              color: "#fff", fontFamily: "Tahoma", fontSize: 10, fontWeight: 700,
-              display: "flex", alignItems: "center", justifyContent: "center",
-              writingMode: "vertical-rl", textOrientation: "mixed",
-            }}>{c.num}</div>
-            <div style={{ padding: "6px 8px" }}>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#1e3a5f", marginBottom: 2 }}>
-                {c.label}
-              </div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#666", fontStyle: "italic", marginBottom: 3, lineHeight: 1.5 }}>
-                {c.rule}
-              </div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#222", lineHeight: 1.5, background: "#f0f4f8", padding: "3px 6px", borderLeft: "3px solid #4a90d9" }}>
-                <strong>Chart evidence:</strong> {c.evidence}
-              </div>
-            </div>
-            <div style={{
-              padding: "6px 8px", display: "flex", alignItems: "center",
-              fontFamily: "Tahoma", fontSize: 10, fontWeight: 700,
-              color: c.met ? "#059669" : "#991b1b", whiteSpace: "nowrap",
+              padding: "4px 10px", borderBottom: "1px solid #f3f4f6",
+              display: "flex", alignItems: "center", gap: 8,
+              background: c.documented || (riskInserted && c.num === 5) ? "#f0fdf4" : "#fafafa",
             }}>
-              {c.met ? "✅ MET" : "❌ FAIL"}
+              <span style={{
+                width: 18, height: 18, borderRadius: "50%", flexShrink: 0,
+                background: c.documented || (riskInserted && c.num === 5) ? "#059669" : "#d1d5db",
+                color: "#fff", fontSize: 9, fontWeight: 700,
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
+                {c.documented || (riskInserted && c.num === 5) ? "✓" : c.num}
+              </span>
+              <span style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#1e3a5f" }}>{c.label}</span>
+              {!c.documented && !(riskInserted && c.num === 5) && (
+                <span style={{ marginLeft: "auto", fontSize: 8.5, color: "#9ca3af", fontStyle: "italic" }}>not yet in note</span>
+              )}
+            </div>
+            <div style={{ padding: "5px 10px 7px 10px" }}>
+              {/* Source badges — always shown */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 5 }}>
+                {c.sources.map((s, i) => (
+                  <span key={i} style={{
+                    fontSize: 8, fontWeight: 600, padding: "1px 6px",
+                    background: s.bg, color: s.color,
+                    border: `1px solid ${s.color}33`,
+                    borderRadius: 2, whiteSpace: "nowrap",
+                  }}>{s.label}</span>
+                ))}
+              </div>
+
+              {c.documented ? (
+                <div style={{ fontSize: 9.5, color: "#374151", lineHeight: 1.55 }}>
+                  <span style={{ fontWeight: 600, color: "#059669" }}>From your note: </span>
+                  <span style={{ fontStyle: "italic", color: "#444" }}>{c.fromNote}</span>
+                </div>
+              ) : riskInserted && c.num === 5 ? (
+                <div style={{ fontSize: 9.5, color: "#065f46", lineHeight: 1.55, fontStyle: "italic" }}>
+                  ✓ Added to note: "{c.suggested}"
+                </div>
+              ) : (
+                <div>
+                  <div style={{ fontSize: 9.5, color: "#555", lineHeight: 1.55, marginBottom: 4 }}>
+                    <span style={{ fontWeight: 600, color: "#003366" }}>In chart, not yet in note: </span>{c.inChart}
+                  </div>
+                  <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 2, padding: "4px 8px", marginBottom: 5 }}>
+                    <div style={{ fontSize: 8.5, color: "#92400e", fontWeight: 600, marginBottom: 2 }}>Suggested note addition:</div>
+                    <div style={{ fontFamily: "Courier New", fontSize: 9, color: "#78350f", lineHeight: 1.5 }}>{c.suggested}</div>
+                  </div>
+                  <CernerBtn onClick={() => setRiskInserted(true)}>Insert into note</CernerBtn>
+                </div>
+              )}
             </div>
           </div>
         ))}
 
-        {/* Summary */}
-        <div style={{
-          background: "#ecfdf5", border: "1px solid #059669", padding: "6px 10px",
-          marginTop: 6, marginBottom: 8, display: "flex", gap: 10, alignItems: "center",
-        }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#065f46" }}>✓ ALL 6 CRITERIA MET — INPATIENT ADMISSION APPROPRIATE</div>
-          <div style={{ fontSize: 9.5, color: "#047857" }}>Observation status would be clinically inappropriate for septic shock with multi-organ dysfunction.</div>
-        </div>
-
         {/* Attestation */}
-        <div style={{ background: "#faf7ff", border: "1px solid #7c3aed", padding: 8 }}>
-          <div style={{ fontSize: 9, fontWeight: 700, color: "#5b21b6", marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.5 }}>
-            Physician Attestation Language — Required in H&P or Admission Note
+        <div style={{ background: "#f8f9fa", border: "1px solid #d0d8e4", padding: 8, marginTop: 6 }}>
+          <div style={{ fontSize: 9.5, color: "#333", lineHeight: 1.6, marginBottom: 7, fontStyle: "italic", padding: "4px 8px", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 2 }}>
+            "I expect this patient will require inpatient hospital care spanning at least two midnights based on vasopressor-dependent septic shock with acute kidney injury (Stage II), metabolic encephalopathy, and ongoing IV antimicrobial therapy. Expected LOS: 4–6 days."
           </div>
-          <div style={{ fontSize: 10, color: "#333", fontStyle: "italic", lineHeight: 1.7, marginBottom: 7, padding: "4px 8px", background: "#f3eeff", border: "1px solid #c4b5fd" }}>
-            "I expect this patient will require inpatient hospital care spanning at least two midnights based on vasopressor-dependent septic shock with acute kidney injury (Stage II), metabolic encephalopathy, and ongoing IV antimicrobial therapy. Cultures are pending, hemodynamic monitoring is active, and renal recovery requires serial trending. Expected LOS: 4–6 days."
+          <div style={{ fontSize: 8.5, color: "#555", marginBottom: 6 }}>
+            If your documentation reflects the clinical picture accurately, you can confirm inpatient admission below.
           </div>
           <div style={{ display: "flex", gap: 6 }}>
             <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
-              {attestSigned ? "✓ Attestation Accepted — Added to H&P" : "Accept & Add to H&P"}
+              {attestSigned ? "✓ Confirmed — Added to H&P" : "Confirm Inpatient Admission"}
             </CernerBtn>
-            {!attestSigned && <CernerBtn>Modify Language</CernerBtn>}
+            {!attestSigned && <CernerBtn>Edit note first</CernerBtn>}
           </div>
         </div>
 
@@ -856,42 +945,36 @@ function Step5() { return <CDI2Content />; }
 function CDI2Content() {
   return (
     <div>
-      <DocstribeOverlay title="CDI Query #2 — Day 1 Follow-Up (New Clinical Data)" priority="HIGH">
-        <div style={{
-          background: "#fffbeb", border: "1px solid #d97706", borderRadius: 3,
-          padding: 6, marginBottom: 8, fontSize: 10, color: "#92400e",
-        }}>
-          <strong>Trigger:</strong> New lab results + vasopressor initiation detected. 3 additional documentation opportunities identified.
+      <DocstribeOverlay title="Day 1 — Additional documentation suggestions">
+        <div style={{ fontSize: 10, color: "#555", lineHeight: 1.6, marginBottom: 10 }}>
+          Overnight results and updated chart data suggest a few additional findings
+          that could be more specifically documented in today's progress note.
         </div>
 
-        <div style={{
-          background: "#fff", border: "1px solid #c4b5fd", borderRadius: 3,
-          padding: 8, marginBottom: 8,
-        }}>
-          <QueryBlock num="4"
-            text={<>Repeat Lactate <B>3.8 mmol/L</B>. Patient required <B>Norepinephrine infusion</B> to maintain MAP &gt;65. Does this now meet criteria for <B>Septic Shock (R65.21)</B> rather than Severe Sepsis?</>}
-          />
-          <QueryBlock num="5"
-            text={<>Urine culture: <B>E. coli (ESBL-producing)</B> &gt;100,000 CFU/mL. Please document: <B>Source — Urinary Tract Infection (N39.0)</B> and organism <B>E. coli (B96.20)</B> for coding specificity.</>}
-          />
-          <QueryBlock num="6"
-            text={<>VBG: pH 7.28, Bicarb 16 mEq/L. Does this represent <B>Metabolic Acidosis (E87.2)</B> as additional organ dysfunction in the setting of sepsis?</>}
-          />
-        </div>
-
-        <CernerTable
-          headers={["ICD-10", "Diagnosis", "Type", "DRG Impact", "Revenue"]}
-          rows={[
-            ["R65.21", "Septic Shock (upgrade from R65.20)", "MCC", "Confirms 870", "+$18,400"],
-            ["N39.0 + B96.20", "UTI source + E. coli organism", "Specificity", "Documentation", "Denial shield"],
-            ["E87.2", "Metabolic Acidosis", "CC", "Additional CC", "+$2,100"],
-          ]}
+        <ScenarioCard
+          code="R65.21" desc="Septic Shock" type="MCC"
+          fromNote={<>Your note: <em>"Norepinephrine…vasopressor-dependent"</em></>}
+          inChart="Repeat Lactate 3.8 mmol/L · Norepi maintained overnight · MAP >65 on vasopressor"
+          suggested="Septic Shock (R65.21) — vasopressor requirement persists on Day 1. Norepinephrine ongoing to maintain MAP ≥65. Lactate trending down (4.2 → 3.8) but still elevated."
+          drgNote="Confirms MCC-level grouping (DRG 870)"
+        />
+        <ScenarioCard
+          code="N39.0 + B96.20" desc="UTI source · E. coli ESBL+" type="Specificity"
+          fromNote={<>Your note: <em>"likely UTI source"</em></>}
+          inChart="Urine culture: E. coli (ESBL+) >100,000 CFU/mL — finalized Day 1 AM"
+          suggested="Source: Urinary Tract Infection (N39.0). Organism: E. coli, ESBL-producing (B96.20). Antibiotics de-escalated per sensitivities."
+          drgNote="Improves documentation specificity — strengthens payer claim for principal diagnosis"
+        />
+        <ScenarioCard
+          code="E87.2" desc="Metabolic Acidosis" type="CC"
+          fromNote={<>Your note: <em>"Bicarb 16 mEq/L" noted in objective section</em></>}
+          inChart="VBG: pH 7.28 · Bicarb 16 mEq/L · consistent with non-gap metabolic acidosis"
+          suggested="Metabolic Acidosis (E87.2) — in context of septic shock and AKI. VBG pH 7.28, Bicarb 16. Monitoring for resolution with resuscitation."
+          drgNote="Adds CC classification — captures documented organ dysfunction"
         />
 
-        <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "flex-end" }}>
-          <CernerBtn primary>Accept All & Document</CernerBtn>
-          <CernerBtn>Review Individually</CernerBtn>
-          <CernerBtn>Defer</CernerBtn>
+        <div style={{ fontSize: 9.5, color: "#888", marginTop: 6, fontStyle: "italic" }}>
+          These can be addressed in today's progress note or in the discharge summary.
         </div>
       </DocstribeOverlay>
     </div>
@@ -904,56 +987,55 @@ function Step6() { return <DRGContent step={6} />; }
 function DRGContent({ step }) {
   return (
     <div>
-      <DocstribeOverlay title="Dynamic DRG Calculation — Real-Time Projection">
-        <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginBottom: 6 }}>
-          DRG PROGRESSION TIMELINE
+      <DocstribeOverlay title="Documentation Completeness — DRG Summary">
+        <div style={{ fontSize: 10, color: "#555", lineHeight: 1.6, marginBottom: 10 }}>
+          Based on what's been added to your note, here's how the clinical complexity is currently captured.
+          DRG grouping updates automatically as documentation evolves.
         </div>
-        <CernerTable
-          headers={["Timestamp", "DRG", "Description", "Weight", "Est. Revenue", "Trigger"]}
-          rows={[
-            ["T+0h (ED)", "871", "Sepsis w/o MCC", "1.4080", "$10,500", "Initial presentation"],
-            ["T+2h (CDI #1)", "870", "Sepsis w/ MCC", "1.8906", "$28,900", "Severity documented"],
-            ["T+4h (Admit)", "870", "+ AKI + Encephalopathy", "1.8906", "$28,900", "CC/MCC added"],
-            ["T+20h (CDI #2)", "870", "+ Septic Shock + Acidosis", "1.8906", "$32,200", "Full capture"],
-          ]}
-        />
 
         <div style={{
-          display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, marginTop: 8,
+          display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 10,
         }}>
           {[
-            { label: "Final DRG", value: "870", sub: "Sepsis w/ MCC", color: "#003366" },
-            { label: "DRG Weight", value: "1.8906", sub: "vs 1.4080 initial", color: "#003366" },
-            { label: "Revenue Captured", value: "$32,200", sub: "+$21,700 uplift", color: "#059669" },
-            { label: "CDI Queries", value: "6 / 6", sub: "All accepted", color: "#5b21b6" },
+            { label: "DRG Group", value: "870", sub: "Sepsis w/ MCC · wt 1.8906", color: "#003366" },
+            { label: "Diagnoses Captured", value: "9", sub: "from note + chart review", color: "#003366" },
+            { label: "Documentation", value: "Complete", sub: "all identified findings addressed", color: "#059669" },
           ].map(k => (
             <div key={k.label} style={{
               border: "1px solid #aab8c8", padding: 6, textAlign: "center", background: "#f8fafc",
             }}>
               <div style={{ fontSize: 9, color: "#666", textTransform: "uppercase" }}>{k.label}</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: k.color, fontFamily: "'Courier New', monospace" }}>{k.value}</div>
-              <div style={{ fontSize: 9, color: "#059669" }}>{k.sub}</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: k.color, fontFamily: "'Courier New', monospace" }}>{k.value}</div>
+              <div style={{ fontSize: 9, color: "#555" }}>{k.sub}</div>
             </div>
           ))}
         </div>
 
-        <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginTop: 10, marginBottom: 4 }}>
-          ALL CAPTURED DIAGNOSES
+        <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginBottom: 6 }}>
+          DOCUMENTATION STATUS — CAPTURED FROM NOTE
         </div>
-        <CernerTable
-          headers={["ICD-10", "Diagnosis", "CC/MCC", "Source"]}
-          rows={[
-            ["R65.21", "Septic Shock", "MCC", "CDI Query"],
-            ["N17.9", "Acute Kidney Injury", "CC", "CDI Query"],
-            ["G93.41", "Metabolic Encephalopathy", "MCC", "CDI Query"],
-            ["E87.2", "Metabolic Acidosis", "CC", "CDI Query"],
-            ["N39.0", "Urinary Tract Infection (source)", "—", "CDI Query"],
-            ["B96.20", "E. coli, unspecified (ESBL+)", "—", "CDI Query"],
-            ["E11.65", "T2DM with hyperglycemia", "CC", "Existing"],
-            ["N18.3", "CKD Stage 3", "CC", "Existing"],
-            ["I25.10", "CAD, native vessel", "CC", "Existing"],
-          ]}
-        />
+        {[
+          { code: "R65.21", desc: "Septic Shock",               type: "MCC", status: "in note",    note: "Added via CDI suggestion" },
+          { code: "N17.9",  desc: "Acute Kidney Injury, Stage II", type: "CC",  status: "in note",    note: "Added via CDI suggestion" },
+          { code: "G93.41", desc: "Metabolic Encephalopathy",   type: "MCC", status: "in note",    note: "Added via CDI suggestion" },
+          { code: "E87.2",  desc: "Metabolic Acidosis",         type: "CC",  status: "in note",    note: "Day 1 note update" },
+          { code: "N39.0",  desc: "UTI — infection source",     type: "—",   status: "in note",    note: "Culture results documented" },
+          { code: "B96.20", desc: "E. coli ESBL+",              type: "—",   status: "in note",    note: "Organism specified" },
+          { code: "E11.65", desc: "T2DM with hyperglycemia",    type: "CC",  status: "existing",   note: "H&P comorbidity" },
+          { code: "N18.3",  desc: "CKD Stage 3",                type: "CC",  status: "existing",   note: "H&P comorbidity" },
+          { code: "I25.10", desc: "CAD, native vessel",         type: "CC",  status: "existing",   note: "H&P comorbidity" },
+        ].map((row, i) => (
+          <div key={i} style={{
+            display: "flex", alignItems: "center", gap: 8, padding: "4px 6px",
+            borderBottom: "1px solid #f0f0f0", background: i % 2 === 0 ? "#fff" : "#fafafa",
+          }}>
+            <span style={{ color: "#059669", fontSize: 11, flexShrink: 0 }}>✓</span>
+            <span style={{ fontFamily: "Courier New", fontSize: 9.5, color: "#003366", width: 70, flexShrink: 0 }}>{row.code}</span>
+            <span style={{ fontSize: 9.5, color: "#222", flex: 1 }}>{row.desc}</span>
+            <span style={{ fontSize: 8, color: row.type === "MCC" ? "#7f1d1d" : row.type === "CC" ? "#92400e" : "#666", fontWeight: 700, width: 28, textAlign: "center" }}>{row.type}</span>
+            <span style={{ fontSize: 8.5, color: "#888", fontStyle: "italic", textAlign: "right", width: 100, flexShrink: 0 }}>{row.note}</span>
+          </div>
+        ))}
       </DocstribeOverlay>
     </div>
   );
@@ -963,57 +1045,46 @@ function DRGContent({ step }) {
 function Step7() {
   return (
     <div>
-      <DocstribeOverlay title="Encounter Summary — Revenue Intelligence Report">
+      <DocstribeOverlay title="Encounter Summary — Documentation & Discharge">
         <div style={{
-          display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8,
+          display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 10,
         }}>
-          <div style={{
-            background: "#ecfdf5", border: "1px solid #059669", borderRadius: 3, padding: 8,
-          }}>
-            <div style={{ fontSize: 9, color: "#065f46", fontWeight: 600, textTransform: "uppercase" }}>WITH DOCSTRIBE AI</div>
-            <div style={{ fontSize: 20, fontWeight: 700, color: "#065f46", fontFamily: "monospace" }}>$32,200</div>
-            <div style={{ fontSize: 10, color: "#047857" }}>DRG 870 — Sepsis w/ MCC — Full specificity, denial-proof</div>
-          </div>
-          <div style={{
-            background: "#fef2f2", border: "1px solid #dc2626", borderRadius: 3, padding: 8,
-          }}>
-            <div style={{ fontSize: 9, color: "#991b1b", fontWeight: 600, textTransform: "uppercase" }}>WITHOUT DOCSTRIBE</div>
-            <div style={{ fontSize: 20, fontWeight: 700, color: "#991b1b", fontFamily: "monospace" }}>$10,500</div>
-            <div style={{ fontSize: 10, color: "#b91c1c" }}>DRG 871 — Sepsis w/o MCC — Missing severity, denial risk</div>
-          </div>
+          {[
+            { label: "Final DRG", value: "870", sub: "Sepsis w/ MCC · wt 1.8906", color: "#003366" },
+            { label: "Diagnoses Documented", value: "9", sub: "3 via CDI · 6 existing", color: "#003366" },
+            { label: "Denial Risk", value: "Low", sub: "documentation specificity confirmed", color: "#059669" },
+          ].map(k => (
+            <div key={k.label} style={{ border: "1px solid #aab8c8", padding: 6, textAlign: "center", background: "#f8fafc" }}>
+              <div style={{ fontSize: 9, color: "#666", textTransform: "uppercase" }}>{k.label}</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: k.color, fontFamily: "monospace" }}>{k.value}</div>
+              <div style={{ fontSize: 9, color: "#555" }}>{k.sub}</div>
+            </div>
+          ))}
         </div>
 
         <div style={{ fontSize: 10, fontWeight: 700, color: "#003366", marginBottom: 4 }}>
-          AGENT ACTIVITY LOG
+          DOCUMENTATION JOURNEY — KEY MOMENTS
         </div>
         <CernerTable
-          headers={["Time", "Agent", "Action", "Impact"]}
+          headers={["Time", "Event", "Documentation Added", "DRG Status"]}
           rows={[
-            ["16:47", "Triage AI", "SIRS/qSOFA screening → Sepsis flagged", "Early detection"],
-            ["17:12", "CDI Agent", "Gap: 'Sepsis' → 'Severe Sepsis' specificity", "DRG 871→870"],
-            ["17:15", "CDI Agent", "Query #1: 3 queries sent to Dr. Patel", "+$31,500 potential"],
-            ["17:20", "Admission AI", "Two-Midnight Rule evaluated → Inpatient", "Status confirmed"],
-            ["17:25", "Order AI", "Sepsis order set optimized for CKD", "Compliance"],
-            ["17:30", "Case Mgmt AI", "InterQual criteria auto-checked → MET", "Pre-auth filed"],
-            ["Day 2 12:00", "CDI Agent", "Query #2: Vasopressor → Septic Shock", "+$18,400 captured"],
-            ["Day 2 12:05", "DRG Engine", "Final DRG 870 locked — all codes captured", "+$21,700 net"],
+            ["16:47", "ED Triage", "Sepsis identified · SIRS/qSOFA scored", "DRG 871 baseline"],
+            ["17:12", "Chart review", "Documentation opportunity surfaced: severity", "Flagged for review"],
+            ["17:20", "CDI suggestions", "Septic Shock, AKI II, Encephalopathy added to note", "DRG → 870"],
+            ["17:25", "Admission", "Two-Midnight criteria confirmed · status converted", "Inpatient confirmed"],
+            ["Day 2 AM", "Morning rounds", "UTI source, organism, acidosis documented", "DRG 870 complete"],
           ]}
         />
 
         <div style={{
-          background: "#faf7ff", border: "2px solid #7c3aed", borderRadius: 3,
-          padding: 8, marginTop: 8,
+          background: "#f0fdf4", border: "1px solid #86efac",
+          borderRadius: 3, padding: 8, marginTop: 8,
         }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#5b21b6", marginBottom: 4 }}>
-            HEALTH SYSTEM SCALE PROJECTION
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>
+            Discharge documentation ready
           </div>
-          <div style={{ fontSize: 11, lineHeight: 1.7, color: "#333" }}>
-            Net Impact per sepsis encounter: <strong>+$21,700</strong><br />
-            Estimated sepsis cases/year (health system network): <strong>~2,400</strong><br />
-            <strong style={{ color: "#059669", fontSize: 13 }}>Projected Annual Revenue Opportunity: $52M+</strong>
-          </div>
-          <div style={{ marginTop: 6, fontSize: 10, color: "#666", lineHeight: 1.6 }}>
-            Guarantees: 50% denial reduction · 98% clean claim rate · 25% charge capture improvement · Pay-for-success model
+          <div style={{ fontSize: 10, lineHeight: 1.7, color: "#374151" }}>
+            All active diagnoses are documented and coded. Discharge summary reflects the full clinical complexity of this septic shock encounter — including organ dysfunction, source organism, and treatment response.
           </div>
         </div>
       </DocstribeOverlay>
@@ -1711,23 +1782,23 @@ A/P:
                 Both should be restarted at discharge once Cr approaches baseline and vasopressors are discontinued.
               </div>
 
-              <div style={{ background: "#fffbeb", border: "1px solid #d97706", borderLeft: "4px solid #f59e0b", padding: "8px 10px" }}>
-                <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#92400e", marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.4 }}>
-                  ⚠ Documentation Gaps Identified — Action Required in Today's Note
+              <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderLeft: "4px solid #34d399", padding: "8px 10px" }}>
+                <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#065f46", marginBottom: 7 }}>
+                  Suggested additions for today's note
                 </div>
                 {docGaps.map((g, i) => (
-                  <div key={i} style={{ display: "grid", gridTemplateColumns: "72px 1fr 1fr", gap: 6, marginBottom: 5, padding: "5px 7px", background: "#fff", border: "1px solid #fcd34d" }}>
+                  <div key={i} style={{ display: "grid", gridTemplateColumns: "72px 1fr 1fr", gap: 6, marginBottom: 5, padding: "5px 7px", background: "#fff", border: "1px solid #d1fae5" }}>
                     <div style={{ fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#003366", display: "flex", alignItems: "flex-start", paddingTop: 2 }}>{g.code}</div>
-                    <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7a2e0e", lineHeight: 1.5 }}>{g.gap}</div>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#374151", lineHeight: 1.5 }}>{g.gap}</div>
                     <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#065f46", lineHeight: 1.5, borderLeft: "2px solid #059669", paddingLeft: 6 }}>
-                      <strong>Action:</strong> {g.action}
+                      <strong>Suggested:</strong> {g.action}
                     </div>
                   </div>
                 ))}
                 <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                  <CernerBtn primary>Accept All — Auto-Insert in Note</CernerBtn>
-                  <CernerBtn>Review Individually</CernerBtn>
-                  <CernerBtn>Export Summary PDF</CernerBtn>
+                  <CernerBtn primary>Add all to note</CernerBtn>
+                  <CernerBtn>Review individually</CernerBtn>
+                  <CernerBtn>Export summary</CernerBtn>
                 </div>
               </div>
             </div>
@@ -1815,9 +1886,9 @@ function FHIRFeedContent({ onComplete }) {
               ))}
             </div>
             {/* Gaps */}
-            <div style={{ border: "1px solid #fca5a5", background: "#fef2f2", padding: "10px 12px" }}>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", marginBottom: 8, letterSpacing: 0.4 }}>
-                ⚠ Gaps — not in note
+            <div style={{ border: "1px solid #fcd34d", background: "#fffbeb", padding: "10px 12px" }}>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#92400e", marginBottom: 8 }}>
+                Not yet in note — consider adding
               </div>
               {codeGaps.map(c => (
                 <div key={c.code} style={{ display: "flex", alignItems: "flex-start", gap: 6, marginBottom: 5 }}>
@@ -2044,7 +2115,7 @@ function CDIQueryAnswerCard({ num, code, desc, type, question, options, dictText
       <div style={{ fontSize: 9.5, color: '#065f46', fontStyle: 'italic', lineHeight: 1.5 }}>
         ✓ "{answered.text}"
       </div>
-      <div style={{ fontSize: 8.5, color: '#059669', marginTop: 2, fontWeight: 600 }}>DOCUMENTED IN CHART</div>
+      <div style={{ fontSize: 8.5, color: '#059669', marginTop: 2, fontWeight: 600 }}>Added to note ✓</div>
     </div>
   );
 
@@ -2072,17 +2143,26 @@ function CDIQueryAnswerCard({ num, code, desc, type, question, options, dictText
       {showInfo && <QueryGroundingPanel data={groundingData} />}
       {/* Mode picker */}
       {!mode && (
-        <div style={{ padding: '6px 10px', display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-          <CernerBtn primary onClick={() => setMode('options')}>📋 Select Response</CernerBtn>
-          <CernerBtn onClick={() => setMode('write')}>✏ Write</CernerBtn>
-          <CernerBtn onClick={() => { setMode('dictate'); startDictate(); }}>🎤 Dictate</CernerBtn>
-          <CernerBtn onClick={() => doAccept({ code, desc, text: 'Deferred — will address at next rounding visit.' })}>Defer</CernerBtn>
+        <div style={{ padding: '6px 10px' }}>
+          <div style={{ fontSize: 9, color: '#555', marginBottom: 5 }}>Add to your note — edit as needed before saving:</div>
+          <textarea
+            value={customText || options[0]}
+            onChange={e => setCustomText(e.target.value)}
+            placeholder="Edit or type your clinical note addition..."
+            style={{ width: '100%', height: 64, fontFamily: 'Tahoma', fontSize: 10, padding: '5px 6px', border: '1px solid #aab8c8', resize: 'vertical', boxSizing: 'border-box', color: '#222', background: '#fff' }}
+          />
+          <div style={{ display: 'flex', gap: 5, marginTop: 5, flexWrap: 'wrap' }}>
+            <CernerBtn primary onClick={() => doAccept(customText || options[0])}>Add to note</CernerBtn>
+            <CernerBtn onClick={() => setMode('options')}>📋 See options</CernerBtn>
+            <CernerBtn onClick={() => { setMode('dictate'); startDictate(); }}>🎤 Dictate</CernerBtn>
+            <CernerBtn onClick={() => doAccept({ code, desc, text: 'Deferred — will address at next rounding visit.' })}>Not applicable</CernerBtn>
+          </div>
         </div>
       )}
       {/* Options mode */}
       {mode === 'options' && (
         <div style={{ padding: '6px 10px' }}>
-          <div style={{ fontSize: 9, color: '#5b21b6', fontWeight: 700, marginBottom: 5, textTransform: 'uppercase' }}>Select clinical response:</div>
+          <div style={{ fontSize: 9, color: '#555', marginBottom: 5 }}>Choose a starting point — you can edit before adding:</div>
           {options.map((opt, i) => (
             <div key={i} onClick={() => setSelected(opt)} style={{
               padding: '5px 8px', marginBottom: 4, cursor: 'pointer',
@@ -2097,23 +2177,23 @@ function CDIQueryAnswerCard({ num, code, desc, type, question, options, dictText
             </div>
           ))}
           <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
-            <CernerBtn primary={!!selected} disabled={!selected} onClick={() => doAccept(selected)}>✓ Accept & Document</CernerBtn>
+            <CernerBtn primary={!!selected} disabled={!selected} onClick={() => doAccept(selected)}>Add to note</CernerBtn>
             <CernerBtn onClick={() => { setMode(null); setSelected(null); }}>Back</CernerBtn>
           </div>
         </div>
       )}
-      {/* Write mode */}
+      {/* Write mode — kept for dictate edit-back flow */}
       {mode === 'write' && (
         <div style={{ padding: '6px 10px' }}>
-          <div style={{ fontSize: 9, color: '#5b21b6', fontWeight: 700, marginBottom: 5, textTransform: 'uppercase' }}>Write your response:</div>
+          <div style={{ fontSize: 9, color: '#555', marginBottom: 5 }}>Edit and add to note:</div>
           <textarea
             value={customText}
             onChange={e => setCustomText(e.target.value)}
-            placeholder="Type clinical response for chart documentation..."
+            placeholder="Type clinical note addition..."
             style={{ width: '100%', height: 64, fontFamily: 'Tahoma', fontSize: 10, padding: '5px 6px', border: '1px solid #aab8c8', resize: 'vertical', boxSizing: 'border-box', color: '#222', background: '#fff' }}
           />
           <div style={{ display: 'flex', gap: 5, marginTop: 5 }}>
-            <CernerBtn primary={customText.trim().length > 8} disabled={customText.trim().length < 8} onClick={() => doAccept(customText.trim())}>✓ Accept & Document</CernerBtn>
+            <CernerBtn primary={customText.trim().length > 8} disabled={customText.trim().length < 8} onClick={() => doAccept(customText.trim())}>Add to note</CernerBtn>
             <CernerBtn onClick={() => { setMode(null); setCustomText(''); }}>Back</CernerBtn>
           </div>
         </div>
@@ -2135,7 +2215,7 @@ function CDIQueryAnswerCard({ num, code, desc, type, question, options, dictText
                 "{customText}"
               </div>
               <div style={{ display: 'flex', gap: 5 }}>
-                <CernerBtn primary onClick={() => doAccept(customText)}>✓ Accept Dictation</CernerBtn>
+                <CernerBtn primary onClick={() => doAccept(customText)}>Add to note</CernerBtn>
                 <CernerBtn onClick={() => setMode('write')}>Edit Text</CernerBtn>
                 <CernerBtn onClick={() => { setDictDone(false); setCustomText(''); startDictate(); }}>Re-record</CernerBtn>
                 <CernerBtn onClick={() => { setMode(null); setDictDone(false); setCustomText(''); }}>Cancel</CernerBtn>
@@ -2151,28 +2231,340 @@ function CDIQueryAnswerCard({ num, code, desc, type, question, options, dictText
 // ─── DRG Derivation — clinical logic from CDI query answers ─────────────────
 // Each answer option is keyed to a clinical outcome. String matching on ICD-10
 // codes in the physician's chosen answer drives DRG tier in real-time.
-function deriveDRG(answers) {
-  // onAnswer receives either a plain string (from write/dictate) or an object {code, desc, text}
-  // Normalize everything to a plain string for matching
-  const txt = (v) => {
-    if (!v) return "";
-    if (typeof v === "string") return v;
-    if (typeof v === "object") return (v.text || v.desc || JSON.stringify(v));
-    return String(v);
+const answerText = (value) => {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "object") return value.text || value.desc || JSON.stringify(value);
+  return String(value);
+};
+
+const normalizeIcdCode = (code = "") => code.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+const sameIcdCode = (left, right) => normalizeIcdCode(left) === normalizeIcdCode(right);
+
+const QUERY_CODE_MAP = {
+  q1: ["R65.21", "R65.20"],
+  q2: ["N17.9"],
+  q3: ["G93.41"],
+  q4: ["N39.0", "B96.20"],
+  q5: ["E87.2"],
+};
+
+const QUERY_CONFIG = {
+  q1: {
+    label: "Septic Shock",
+    context: "Fever + hypotension — unclear source. Vasopressor initiated. UTI possible source.",
+    candidates: [
+      { code: "R65.21", desc: "Septic Shock", type: "MCC" },
+      { code: "R65.20", desc: "Severe Sepsis", type: "CC" },
+    ],
+  },
+  q2: {
+    label: "AKI Stage II",
+    context: "Elevated creatinine — Cr 2.8 (baseline 1.4), likely prerenal.",
+    candidates: [
+      { code: "N17.9", desc: "Acute Kidney Injury", type: "CC" },
+    ],
+  },
+  q3: {
+    label: "Metabolic Encephalopathy",
+    context: "Altered mental status — GCS 13, oriented ×1. CT head ordered.",
+    candidates: [
+      { code: "G93.41", desc: "Metabolic Encephalopathy", type: "MCC" },
+    ],
+  },
+  q4: {
+    label: "Infection Source + Organism",
+    context: "Urine culture: E. coli ESBL+ >100,000 CFU/mL. UTI as sepsis source. Meropenem sensitive.",
+    candidates: [
+      { code: "N39.0", desc: "Urinary Tract Infection", type: "—" },
+      { code: "B96.20", desc: "E. coli as Cause of Diseases Classified Elsewhere", type: "—" },
+    ],
+  },
+  q5: {
+    label: "Metabolic Acidosis",
+    context: "Overnight VBG: pH 7.28, HCO₃ 16 mEq/L, anion gap 18. Anion-gap metabolic acidosis.",
+    candidates: [
+      { code: "E87.2", desc: "Metabolic Acidosis", type: "CC" },
+    ],
+  },
+  q6: {
+    label: "Vasopressor Wean",
+    context: "Norepinephrine weaned from 0.08 → 0.04 mcg/kg/min. MAP 79 mmHg sustained ×2h.",
+    candidates: [],
+  },
+};
+
+const CODE_DETAILS = Object.fromEntries(
+  Object.values(QUERY_CONFIG)
+    .flatMap((config) => config.candidates)
+    .map((candidate) => [candidate.code, candidate]),
+);
+
+const containsIcdCode = (text, code) => normalizeIcdCode(answerText(text)).includes(normalizeIcdCode(code));
+
+const removeIcdMentions = (text, codes = []) => {
+  let cleaned = answerText(text);
+  codes.filter(Boolean).forEach((code) => {
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    cleaned = cleaned
+      .replace(new RegExp(`\\(\\s*${escaped}\\s*\\)`, "gi"), "")
+      .replace(new RegExp(`\\b${escaped}\\b\\s*[—:-]?\\s*`, "gi"), "");
+  });
+
+  return cleaned
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.;:])/g, "$1")
+    .trim();
+};
+
+const stripAnswerPrefix = (text = "") => answerText(text).replace(/^(CLARIFICATION|DECLINED)\s+—\s*/i, "").trim();
+const UNCERTAINTY_SIGNAL_RE = /\b(possible|possibly|suspected|suspect|consider|considering|might|may|uncertain|unclear|monitor(?:ing)?|reassess|rule\s*out|could be|pending|await(?:ing)?|not yet confirmed|yet to be confirmed)\b/i;
+const DECLINE_SIGNAL_RE = /\b(not applicable|chronic only|not acute|disagree|does not meet)\b/i;
+
+const extractDominantIntentText = (text, intent) => {
+  const cleaned = answerText(text).trim();
+  if (!cleaned) return cleaned;
+
+  const sentences = cleaned
+    .split(/(?<=[.?!])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
+  const matcher = intent === 'declined' ? DECLINE_SIGNAL_RE : UNCERTAINTY_SIGNAL_RE;
+  const matched = [...sentences].reverse().find((sentence) => matcher.test(sentence));
+  return matched || cleaned;
+};
+
+const getClinicalSignalStatus = (value, expectedCodes = []) => {
+  const text = answerText(value).trim();
+  if (!text) return "pending";
+  if (/^DECLINED\b/i.test(text) || /\bnot applicable\b/i.test(text)) return "declined";
+  if (/^CLARIFICATION\b/i.test(text)) return "suspected";
+  if (UNCERTAINTY_SIGNAL_RE.test(text)) {
+    return "suspected";
+  }
+  if (expectedCodes.some((code) => containsIcdCode(text, code))) return "confirmed";
+  return "confirmed";
+};
+
+const resolveIntentToken = (intent = "confirmed") => {
+  const token = String(intent).toLowerCase();
+  if (token === "pending" || token === "unanswered" || token === "unknown") return "pending";
+  if (token === "declined" || token === "decline") return "declined";
+  if (token === "suspected" || token === "clarify" || token === "clarified") return "suspected";
+  return "confirmed";
+};
+
+const mapIntentToUiStatus = (intent) => {
+  if (intent === "pending") return "pending";
+  if (intent === "confirmed") return "approved";
+  if (intent === "suspected") return "clarified";
+  return "declined";
+};
+
+const inferCandidateCodes = (key, text, intent) => {
+  if (intent === "declined" || intent === "pending") return [];
+
+  const raw = answerText(text);
+  switch (key) {
+    case "q1":
+      if (containsIcdCode(raw, "R65.20") || /severe sepsis/i.test(raw)) return ["R65.20"];
+      return ["R65.21"];
+    case "q2":
+      return ["N17.9"];
+    case "q3":
+      return ["G93.41"];
+    case "q4": {
+      const codes = ["N39.0"];
+      if (/e\.?\s*coli|esbl/i.test(raw) || containsIcdCode(raw, "B96.20")) codes.push("B96.20");
+      return codes;
+    }
+    case "q5":
+      return ["E87.2"];
+    default:
+      return [];
+  }
+};
+
+const decorateAdjudicatedCodes = (key, codes = [], defaultIntent = "confirmed") =>
+  (codes || []).map((codeLike) => {
+    const codeValue = typeof codeLike === "string" ? codeLike : codeLike.code;
+    const meta = CODE_DETAILS[codeValue] || {};
+    return {
+      code: codeValue,
+      desc: codeLike.desc || meta.desc || codeValue,
+      type: codeLike.type || meta.type || "—",
+      status: resolveIntentToken(codeLike.status || defaultIntent),
+      source: typeof codeLike === "object" && codeLike.source ? codeLike.source : `CDI ${key.toUpperCase()}`,
+      evidence: typeof codeLike === "object" ? codeLike.evidence : undefined,
+    };
+  });
+
+const buildFallbackAdjudication = (key, text) => {
+  const config = QUERY_CONFIG[key] || { candidates: [], label: key, context: "" };
+  const rawText = answerText(text).trim();
+  const strippedText = stripAnswerPrefix(rawText);
+  const intent = resolveIntentToken(getClinicalSignalStatus(rawText, QUERY_CODE_MAP[key] || []));
+  const dominantText = intent === "confirmed"
+    ? rawText
+    : extractDominantIntentText(strippedText || rawText, intent);
+  const normalizedText = intent === "confirmed"
+    ? dominantText
+    : removeIcdMentions(dominantText, (QUERY_CODE_MAP[key] || []));
+  const codes = decorateAdjudicatedCodes(
+    key,
+    inferCandidateCodes(key, normalizedText || text, intent).map((code) => ({
+      code,
+      status: intent,
+      source: `CDI ${key.toUpperCase()}`,
+      evidence: normalizedText || dominantText,
+    })),
+    intent,
+  );
+
+  return {
+    key,
+    intent,
+    status: mapIntentToUiStatus(intent),
+    icdStatus: intent,
+    text: normalizedText || dominantText || strippedText || rawText,
+    codes,
+    rawResponse: rawText,
+    source: "fallback",
+    label: config.label,
   };
-  const a1 = txt(answers.q1);
-  const a2 = txt(answers.q2);
-  const a3 = txt(answers.q3);
-  const a4 = txt(answers.q4); // Day 1: UTI source (no CC/MCC weight)
-  const a5 = txt(answers.q5); // Day 1: Metabolic Acidosis (CC)
+};
+
+const buildStoredAnswer = (adjudication) => {
+  if (!adjudication) return "";
+  if (adjudication.intent === "pending") return adjudication.text || "";
+  if (adjudication.intent === "declined") return `DECLINED — ${adjudication.text || adjudication.key}`;
+  if (adjudication.intent === "suspected") return `CLARIFICATION — ${adjudication.text}`;
+
+  const confirmedCodes = adjudication.codes
+    .filter((code) => code.status === "confirmed")
+    .map((code) => code.code);
+  const prefix = confirmedCodes.length > 0 && !confirmedCodes.some((code) => containsIcdCode(adjudication.text, code))
+    ? `${confirmedCodes.join(" + ")} — `
+    : "";
+  return `${prefix}${adjudication.text}`;
+};
+
+async function adjudicateCdiInput({ apiKey, key, text }) {
+  const config = QUERY_CONFIG[key] || { label: key, context: "", candidates: [] };
+  if (!apiKey) return buildFallbackAdjudication(key, text);
+
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: 'gpt-4o',
+        messages: [
+          {
+            role: 'system',
+            content: `You are a CDI adjudication engine embedded in an EHR.
+
+Patient context:
+${PATIENT_CONTEXT}
+
+CDI item:
+- key: ${key}
+- label: ${config.label}
+- current chart context: ${config.context}
+- candidate codes: ${JSON.stringify(config.candidates)}
+
+Your job:
+1. Decide the physician intent as one of: confirmed, suspected, declined.
+2. Rewrite the physician meaning as a single clinically precise sentence in normalizedText.
+3. Return ONLY the ICD codes that should flow downstream from this specific response.
+
+Hard rules:
+- If the physician says things like "yet to be confirmed", "possible", "uncertain", or "reassess", intent must be suspected.
+- If intent is suspected or declined, normalizedText must not contain ICD-10 codes.
+- If intent is declined, codes must be [].
+- Do not let prefilled suggestion text override a later uncertainty statement from the physician.
+- For q4, include both N39.0 and B96.20 only when the physician is actually confirming both the source and organism.
+
+Return ONLY JSON:
+{"intent":"confirmed|suspected|declined","normalizedText":"...","codes":[{"code":"R65.21","status":"confirmed","evidence":"..."},{"code":"R65.20","status":"suspected","evidence":"..."}]}`,
+          },
+          {
+            role: 'user',
+            content: `Physician response: "${text}"`,
+          },
+        ],
+        temperature: 0.05,
+        max_tokens: 350,
+        response_format: { type: "json_object" },
+      }),
+    });
+    const data = await res.json();
+    const parsed = JSON.parse(data.choices[0].message.content);
+    const intent = resolveIntentToken(parsed.intent);
+    const normalizedText = intent === "confirmed"
+      ? answerText(parsed.normalizedText || text).trim()
+      : removeIcdMentions(
+          answerText(parsed.normalizedText || extractDominantIntentText(text, intent)).trim(),
+          config.candidates.map((candidate) => candidate.code),
+        );
+    const codes = decorateAdjudicatedCodes(key, parsed.codes, intent)
+      .filter((code) => code.code);
+
+    return {
+      key,
+      intent,
+      status: mapIntentToUiStatus(intent),
+      icdStatus: intent,
+      text: normalizedText,
+      codes: intent === "declined" ? [] : codes,
+      rawResponse: answerText(text).trim(),
+      source: "llm",
+      label: config.label,
+    };
+  } catch {
+    return buildFallbackAdjudication(key, text);
+  }
+}
+
+const getAnswerAdjudication = (key, answers, adjudications = {}) =>
+  adjudications[key] || buildFallbackAdjudication(key, answers[key] || "");
+
+const getQueryKeyForCode = (code) => Object.entries(QUERY_CODE_MAP)
+  .find(([, codes]) => codes.some((candidate) => sameIcdCode(candidate, code)))?.[0];
+
+const coerceAiIcdStatuses = (codes = [], cdiResponseMap = {}, adjudications = {}) => {
+  const sourceStatusMap = Object.fromEntries(
+    Object.entries(cdiResponseMap).map(([key, value]) => [
+      key,
+      adjudications[key]?.intent || getClinicalSignalStatus(value.response, QUERY_CODE_MAP[key] || []),
+    ]),
+  );
+
+  return (codes || []).map((code) => {
+    const sourceKey = /Q([1-5])/i.exec(code.source || "")?.[1];
+    const mappedKey = sourceKey ? `q${sourceKey}` : getQueryKeyForCode(code.code);
+    const forcedStatus = mappedKey ? sourceStatusMap[mappedKey] : null;
+
+    return forcedStatus && forcedStatus !== "pending"
+      ? { ...code, icdStatus: forcedStatus }
+      : code;
+  });
+};
+
+function deriveDRG(answers, adjudications = {}) {
+  const q1Adj = getAnswerAdjudication("q1", answers, adjudications);
+  const q2Adj = getAnswerAdjudication("q2", answers, adjudications);
+  const q3Adj = getAnswerAdjudication("q3", answers, adjudications);
+  const q5Adj = getAnswerAdjudication("q5", answers, adjudications);
 
   // MCC-level diagnoses (drive DRG 870)
-  const septicShockMCC  = a1.includes("R65.21");          // confirmed Septic Shock
-  const encephMCC       = a3.includes("G93.41");          // confirmed Encephalopathy
+  const septicShockMCC  = q1Adj.intent === "confirmed" && q1Adj.codes.some((code) => code.code === "R65.21");
+  const encephMCC       = q3Adj.intent === "confirmed" && q3Adj.codes.some((code) => code.code === "G93.41");
 
   // CC-level diagnoses (drive DRG 871 if no MCC)
-  const akiCC           = a2.includes("N17.9") || a2.includes("AKI Stage");
-  const acidosisCC      = a5.includes("E87.2") || a5.includes("Metabolic Acidosis");
+  const akiCC           = q2Adj.intent === "confirmed" && q2Adj.codes.some((code) => code.code === "N17.9");
+  const acidosisCC      = q5Adj.intent === "confirmed" && q5Adj.codes.some((code) => code.code === "E87.2");
 
   const hasMCC = septicShockMCC || encephMCC;
   const hasCC  = akiCC || acidosisCC;
@@ -2199,6 +2591,92 @@ function deriveDRG(answers) {
     color: "#7f1d1d", bg: "#fef2f2", border: "#fca5a5",
   };
 }
+
+// ─── Real DRG Grouper API ───────────────────────────────────────────────────
+const DRG_API_URL = 'http://localhost:8010/api/v1/drg/group';
+const stripDot = c => c.replace(/\./g, '');
+
+// Map current answers → ICD codes for the API call
+const answersToICDs = (answers, adjudications = {}) => {
+  const q1Adj = getAnswerAdjudication("q1", answers, adjudications);
+  const q2Adj = getAnswerAdjudication("q2", answers, adjudications);
+  const q3Adj = getAnswerAdjudication("q3", answers, adjudications);
+  const q4Adj = getAnswerAdjudication("q4", answers, adjudications);
+  const q5Adj = getAnswerAdjudication("q5", answers, adjudications);
+
+  const q1ShockConfirmed = q1Adj.intent === 'confirmed' && q1Adj.codes.some((code) => code.code === 'R65.21');
+  const q1SevereConfirmed = q1Adj.intent === 'confirmed' && q1Adj.codes.some((code) => code.code === 'R65.20');
+  const q2Confirmed = q2Adj.intent === 'confirmed' && q2Adj.codes.some((code) => code.code === 'N17.9');
+  const q3Confirmed = q3Adj.intent === 'confirmed' && q3Adj.codes.some((code) => code.code === 'G93.41');
+  const q4Confirmed = q4Adj.intent === 'confirmed' && q4Adj.codes.some((code) => code.code === 'N39.0');
+  const q5Confirmed = q5Adj.intent === 'confirmed' && q5Adj.codes.some((code) => code.code === 'E87.2');
+  const hasB9620 = q4Adj.intent === 'confirmed' && q4Adj.codes.some((code) => code.code === 'B96.20');
+
+  const principal = q1ShockConfirmed ? 'R65.21'
+                  : q1SevereConfirmed ? 'R65.20'
+                  : q2Confirmed       ? 'N17.9'
+                  : 'A41.9';
+
+  const secondary = [
+    q1ShockConfirmed  && principal !== 'R65.21' && 'R65.21',
+    q1SevereConfirmed && principal !== 'R65.20' && 'R65.20',
+    q2Confirmed       && principal !== 'N17.9'  && 'N17.9',
+    q3Confirmed       && 'G93.41',
+    q4Confirmed       && 'N39.0',
+    q4Confirmed && hasB9620 && 'B96.20',
+    q5Confirmed       && 'E87.2',
+    'E11.65', 'N18.3', 'I25.10',
+  ].filter(Boolean);
+
+  return { principal, secondary };
+};
+
+const callDRGAPI = async (answers, principalOverride = null, adjudications = {}) => {
+  const { principal: autoPrincipal, secondary: autoSecondary } = answersToICDs(answers, adjudications);
+
+  let principal = principalOverride || autoPrincipal;
+  // When overriding principal, move the auto-principal to secondary and remove override from secondary
+  let secondary = autoSecondary.filter(c => c !== principal);
+  if (principalOverride && autoPrincipal !== principalOverride && !secondary.includes(autoPrincipal)) {
+    secondary = [autoPrincipal, ...secondary];
+  }
+
+  try {
+    const res = await fetch(DRG_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        principal_diagnosis: stripDot(principal),
+        secondary_diagnoses: secondary.map(c => ({ code: stripDot(c), poa: 'Y' })),
+        procedures: [],
+        age_years: 68,
+        sex: 'M',
+        discharge_status: '01',
+      }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+};
+
+// Shape the raw API response into what the UI expects
+const apiToDRGDisplay = (r) => {
+  if (!r || r.error || !r.drg) return null;
+  const sev = r.severity === 'MCC' ? 'MCC' : r.severity === 'CC' ? 'CC' : '';
+  return {
+    drg:     String(r.drg),
+    label:   r.drg_description,
+    wt:      r.relative_weight?.toFixed(4) ?? '—',
+    gmlos:   r.gmlos,
+    alos:    r.alos,
+    severity: sev,
+    mdc:     r.mdc_description,
+    dxFlags: r.dx_flags || [],
+    color:   sev === 'MCC' ? '#065f46' : sev === 'CC' ? '#92400e' : '#7f1d1d',
+    bg:      sev === 'MCC' ? '#ecfdf5' : sev === 'CC' ? '#fffbeb' : '#fef2f2',
+    border:  sev === 'MCC' ? '#6ee7b7' : sev === 'CC' ? '#fcd34d' : '#fca5a5',
+  };
+};
 
 // ─── Day 0 IP — Agentic FHIR Re-sweep after OBS→IP conversion ───────────────
 function FHIRDay0IPFeed() {
@@ -2313,45 +2791,2131 @@ function FHIRDay0IPFeed() {
 }
 
 // ─── Derive documented ICD codes from CDI answers ────────────────────────────
-function deriveICDCodes(answers) {
-  const txt = (v) => { if (!v) return ""; if (typeof v === "string") return v; return (v.text || v.desc || ""); };
-  const q1 = txt(answers.q1); const q2 = txt(answers.q2); const q3 = txt(answers.q3);
+// addendumStateRef — passed in when available so ICD status reflects LLM-determined state
+function deriveICDCodes(answers, addendumSnap = {}, adjudications = {}) {
+  const q1 = answerText(answers.q1);
+  const q2 = answerText(answers.q2);
+  const q3 = answerText(answers.q3);
+  const q4 = answerText(answers.q4);
+  const q5 = answerText(answers.q5);
 
-  const septicShock  = q1.includes("R65.21");
-  const severeSepsis = q1.includes("R65.20");
-  const akiDoc       = q2.includes("N17.9") || q2.toLowerCase().includes("aki stage");
-  const akiDeclined  = q2.toLowerCase().includes("chronic") || q2.toLowerCase().includes("not an acute");
-  const encephDoc    = q3.includes("G93.41");
-  const encephDeclined = q3.toLowerCase().includes("not a separate") || q3.toLowerCase().includes("mild") || q3.toLowerCase().includes("no —");
+  const hasAnswer = (key) => Object.prototype.hasOwnProperty.call(answers, key) || !!addendumSnap[key] || !!adjudications[key];
+  const getStatus = (key, q, expectedCodes = []) => {
+    if (adjudications[key]?.intent) return adjudications[key].intent;
+    const ad = addendumSnap[key];
+    if (ad?.icdStatus) return ad.icdStatus;
+    if (!q) return hasAnswer(key) ? 'pending' : null;
+    return getClinicalSignalStatus(q, expectedCodes);
+  };
 
-  return [
-    septicShock
-      ? { code: "R65.21", desc: "Septic Shock",          type: "MCC", source: "CDI Q1", documented: true }
-      : severeSepsis
-      ? { code: "R65.20", desc: "Severe Sepsis",         type: "CC",  source: "CDI Q1", documented: true }
-      : { code: "R65.21", desc: "Septic Shock",          type: "MCC", source: "CDI Q1", documented: false },
+  const s1 = getStatus('q1', q1, ['R65.21', 'R65.20']);
+  const s2 = getStatus('q2', q2, ['N17.9']);
+  const s3 = getStatus('q3', q3, ['G93.41']);
+  const s4 = getStatus('q4', q4, ['N39.0', 'B96.20']);
+  const s5 = getStatus('q5', q5, ['E87.2']);
 
-    akiDeclined
-      ? { code: "N17.9",  desc: "AKI — Not documented",  type: "CC",  source: "CDI Q2", documented: false }
-      : { code: "N17.9",  desc: "Acute Kidney Injury",   type: "CC",  source: "CDI Q2", documented: akiDoc },
+  const hasR6521 = containsIcdCode(q1, "R65.21");
+  const hasR6520 = containsIcdCode(q1, "R65.20");
+  const hasN179  = containsIcdCode(q2, "N17.9") || /aki stage|acute kidney injury/i.test(q2);
+  const hasG9341 = containsIcdCode(q3, "G93.41") || /encephalopathy/i.test(q3);
+  const hasN390  = containsIcdCode(q4, "N39.0") || /\buti\b|urinary tract infection/i.test(q4);
+  const hasB9620 = containsIcdCode(q4, "B96.20") || /e\.?\s*coli|esbl/i.test(q4);
+  const hasE872  = containsIcdCode(q5, "E87.2") || /metabolic acidosis|anion gap/i.test(q5);
 
-    encephDeclined
-      ? { code: "G93.41", desc: "Encephalopathy — Declined", type: "MCC", source: "CDI Q3", documented: false }
-      : { code: "G93.41", desc: "Metabolic Encephalopathy",  type: "MCC", source: "CDI Q3", documented: encephDoc },
+  const codes = [];
+  const pushAdjudicatedCodes = (key) => {
+    if (!adjudications[key]) return false;
+    const adjudication = getAnswerAdjudication(key, answers, adjudications);
+    if (adjudication.intent === 'declined') return true;
+    if (adjudication.codes.length === 0 && adjudication.intent !== 'pending') return true;
+    adjudication.codes.forEach((code) => {
+      codes.push({
+        code: code.code,
+        desc: code.desc,
+        type: code.type,
+        source: code.source || `CDI ${key.toUpperCase()}`,
+        documented: code.status === 'confirmed',
+        icdStatus: code.status,
+      });
+    });
+    return true;
+  };
 
-    { code: "E11.65", desc: "T2DM w/ Hyperglycemia",  type: "CC", source: "H&P", documented: true },
-    { code: "N18.3",  desc: "CKD Stage 3",            type: "CC", source: "H&P", documented: true },
-    { code: "I25.10", desc: "CAD",                    type: "CC", source: "H&P", documented: true },
-  ];
+  // Q1 — Sepsis/Shock
+  if (!pushAdjudicatedCodes('q1') && s1 && s1 !== 'declined') {
+    if (s1 === 'pending') {
+      codes.push({ code: "R65.21", desc: "Septic Shock",  type: "MCC", source: "CDI Q1", documented: false, icdStatus: 'pending' });
+    } else if (hasR6521) {
+      codes.push({ code: "R65.21", desc: "Septic Shock",  type: "MCC", source: "CDI Q1", documented: s1 === 'confirmed', icdStatus: s1 });
+    } else if (hasR6520) {
+      codes.push({ code: "R65.20", desc: "Severe Sepsis", type: "CC",  source: "CDI Q1", documented: s1 === 'confirmed', icdStatus: s1 });
+    } else if (s1 === 'confirmed') {
+      // Physician confirmed with custom text — mark as confirmed even without exact code
+      codes.push({ code: "R65.21", desc: "Septic Shock", type: "MCC", source: "CDI Q1", documented: true, icdStatus: 'confirmed' });
+    } else if (s1 === 'suspected') {
+      codes.push({ code: "R65.21", desc: "Septic Shock", type: "MCC", source: "CDI Q1", documented: false, icdStatus: 'suspected' });
+    }
+  }
+
+  // Q2 — AKI
+  if (!pushAdjudicatedCodes('q2') && s2 && s2 !== 'declined') {
+    if (s2 === 'pending') {
+      codes.push({ code: "N17.9", desc: "Acute Kidney Injury", type: "CC", source: "CDI Q2", documented: false, icdStatus: 'pending' });
+    } else {
+      codes.push({ code: "N17.9", desc: "Acute Kidney Injury", type: "CC", source: "CDI Q2", documented: s2 === 'confirmed' && hasN179, icdStatus: s2 });
+    }
+  }
+
+  // Q3 — Encephalopathy
+  if (!pushAdjudicatedCodes('q3') && s3 && s3 !== 'declined') {
+    if (s3 === 'pending') {
+      codes.push({ code: "G93.41", desc: "Metabolic Encephalopathy", type: "MCC", source: "CDI Q3", documented: false, icdStatus: 'pending' });
+    } else {
+      codes.push({ code: "G93.41", desc: "Metabolic Encephalopathy", type: "MCC", source: "CDI Q3", documented: s3 === 'confirmed' && hasG9341, icdStatus: s3 });
+    }
+  }
+
+  // Q4 — UTI sepsis source + organism
+  if (!pushAdjudicatedCodes('q4') && s4 && s4 !== 'declined') {
+    if (s4 === 'pending') {
+      codes.push({ code: "N39.0", desc: "Urinary Tract Infection", type: "—", source: "CDI Q4", documented: false, icdStatus: 'pending' });
+    } else if (hasN390 || s4 === 'confirmed' || s4 === 'suspected') {
+      codes.push({ code: "N39.0", desc: "Urinary Tract Infection", type: "—", source: "CDI Q4", documented: s4 === 'confirmed' && hasN390, icdStatus: s4 });
+      if (hasB9620 && s4 === 'confirmed') {
+        codes.push({ code: "B96.20", desc: "E. coli as Cause of Diseases Classified Elsewhere", type: "—", source: "CDI Q4", documented: true, icdStatus: s4 });
+      }
+    }
+  }
+
+  // Q5 — Metabolic acidosis
+  if (!pushAdjudicatedCodes('q5') && s5 && s5 !== 'declined') {
+    if (s5 === 'pending') {
+      codes.push({ code: "E87.2", desc: "Metabolic Acidosis", type: "CC", source: "CDI Q5", documented: false, icdStatus: 'pending' });
+    } else {
+      codes.push({ code: "E87.2", desc: "Metabolic Acidosis", type: "CC", source: "CDI Q5", documented: s5 === 'confirmed' && hasE872, icdStatus: s5 });
+    }
+  }
+
+  // Comorbidities — always confirmed from H&P
+  codes.push(
+    { code: "E11.65", desc: "T2DM w/ Hyperglycemia", type: "CC", source: "H&P", documented: true, icdStatus: 'confirmed' },
+    { code: "N18.3",  desc: "CKD Stage 3",            type: "CC", source: "H&P", documented: true, icdStatus: 'confirmed' },
+    { code: "I25.10", desc: "CAD",                    type: "CC", source: "H&P", documented: true, icdStatus: 'confirmed' },
+  );
+
+  return codes;
+}
+
+// ─── LOS Assessment Card — AI-generated clinical progression, physician attests ─
+function LosAssessmentCard() {
+  const [phase, setPhase]       = useState('grounding'); // grounding | structuring | ready | attested
+  const [drivers, setDrivers]   = useState([]);
+  const [losRange, setLosRange] = useState('');
+  const [twoMid,  setTwoMid]    = useState(null);
+  const [modifyMode, setModifyMode] = useState(null); // null | 'choose' | 'speak' | 'type'
+  const [modifyText, setModifyText] = useState('');
+  const [dictating,  setDictating]  = useState(false);
+  const [dictDone,   setDictDone]   = useState(false);
+
+  const DRIVER_ICONS = {
+    vasopressor: '💊', antibiotic: '💉', culture: '🧪',
+    aki: '🫘', encephalopathy: '🧠', monitoring: '📊',
+    default: '📌',
+  };
+
+  useEffect(() => { runLosAnalysis(); }, []);
+
+  const runLosAnalysis = async () => {
+    setPhase('grounding');
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    const openaiKey = import.meta.env.VITE_OPENAI_API_KEY;
+
+    let groundedContext = '';
+
+    // Step 1 — Gemini Search: ground in CMS Two-Midnight & clinical guidelines
+    if (geminiKey) {
+      try {
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text:
+                "Search for: CMS Two-Midnight Rule expected LOS criteria for septic shock with vasopressor requirement. What are the clinical factors that justify inpatient admission duration? Include typical vasopressor wean duration, IV antibiotic course length for sepsis, AKI monitoring requirements. Return key clinical timeframes only."
+              }] }],
+              tools: [{ google_search: {} }],
+            }),
+          }
+        );
+        const gData = await geminiRes.json();
+        groundedContext = gData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } catch { groundedContext = ''; }
+    }
+
+    setPhase('structuring');
+
+    // Step 2 — OpenAI: structure into JSON tags using grounded context
+    if (openaiKey) {
+      try {
+        const sysPrompt = `You are Docstribe Intelligence — a clinical LOS assessment engine.
+Using the patient context and any grounded clinical guidelines, generate a structured Expected LOS assessment.
+
+Patient:
+${PATIENT_CONTEXT}
+
+Grounded clinical context:
+${groundedContext || "Standard septic shock guidelines: vasopressor wean 2-4 days, IV antibiotics 5-7 days, cultures 24-48h, AKI monitoring 3-5 days."}
+
+Return ONLY valid JSON in this exact shape — no markdown, no extra text:
+{
+  "los_range": "X–Y days",
+  "two_midnight_met": true,
+  "drivers": [
+    { "type": "vasopressor", "label": "Vasopressor wean", "detail": "Norepi 0.08 mcg/kg/min → goal-directed MAP", "est": "2–3 days" },
+    { "type": "antibiotic",  "label": "IV antibiotics",   "detail": "Pip/Tazo → de-escalate per culture", "est": "5–7 days" },
+    { "type": "culture",     "label": "Cultures pending",  "detail": "Blood ×2 · Urine Cx drawn", "est": "12–48h" },
+    { "type": "aki",         "label": "AKI recovery",      "detail": "Cr 2.8 from 1.4 — KDIGO II", "est": "3–5 days" },
+    { "type": "encephalopathy", "label": "Mental status",  "detail": "GCS 13 — sepsis-associated", "est": "with treatment" }
+  ]
+}`;
+
+        const oRes = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${openaiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: sysPrompt },
+              { role: 'user',   content: 'Generate the LOS assessment JSON.' },
+            ],
+            temperature: 0.1, max_tokens: 400,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const oData = await oRes.json();
+        const parsed = JSON.parse(oData.choices[0].message.content);
+        setLosRange(parsed.los_range || '4–6 days');
+        setTwoMid(parsed.two_midnight_met !== false);
+        setDrivers(parsed.drivers || FALLBACK_DRIVERS);
+      } catch { applyFallback(); }
+    } else {
+      await new Promise(r => setTimeout(r, 1200));
+      applyFallback();
+    }
+    setPhase('ready');
+  };
+
+  const applyFallback = () => {
+    setLosRange('4–6 days');
+    setTwoMid(true);
+    setDrivers(FALLBACK_DRIVERS);
+  };
+
+  const removeDriver = (i) => setDrivers(d => d.filter((_, idx) => idx !== i));
+
+  const startDictate = () => {
+    setDictating(true); setDictDone(false);
+    setTimeout(() => {
+      setDictating(false); setDictDone(true);
+      setModifyText("patient still on vasopressors, cultures still pending, expect 5 to 6 days at minimum");
+    }, 2200);
+  };
+
+  const applyModification = async (text) => {
+    const openaiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (openaiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${openaiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are Docstribe Intelligence. Update the LOS assessment based on physician input. Return ONLY valid JSON: { "los_range": "...", "drivers": [...same shape as before...] }` },
+              { role: 'user',   content: `Current: los_range="${losRange}", drivers=${JSON.stringify(drivers)}. Physician says: "${text}". Update accordingly.` },
+            ],
+            temperature: 0.1, max_tokens: 300,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const data = await res.json();
+        const p = JSON.parse(data.choices[0].message.content);
+        if (p.los_range) setLosRange(p.los_range);
+        if (p.drivers)   setDrivers(p.drivers);
+      } catch {}
+    } else {
+      setModifyText('');
+    }
+    setModifyMode(null); setDictDone(false); setModifyText('');
+  };
+
+  const typeColors = {
+    vasopressor:    { bg: "#f5f3ff", color: "#5b21b6", border: "#a78bfa" },
+    antibiotic:     { bg: "#f0fdf4", color: "#065f46", border: "#6ee7b7" },
+    culture:        { bg: "#ecfeff", color: "#0e7490", border: "#67e8f9" },
+    aki:            { bg: "#fff7ed", color: "#c2410c", border: "#fdba74" },
+    encephalopathy: { bg: "#eff6ff", color: "#1e40af", border: "#93c5fd" },
+    monitoring:     { bg: "#fafafa", color: "#374151", border: "#d1d5db" },
+    default:        { bg: "#f8fafc", color: "#475569", border: "#cbd5e1" },
+  };
+
+  return (
+    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 4, marginBottom: 6, overflow: "hidden" }}>
+
+      {/* Header */}
+      <div style={{ padding: "6px 10px", background: "linear-gradient(135deg,#1e293b,#334155)", display: "flex", alignItems: "center", gap: 7 }}>
+        <span style={{ fontSize: 12 }}>📅</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#fff" }}>Expected Length of Stay</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.55)", marginLeft: 2 }}>Docstribe Intelligence</span>
+        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ width: 5, height: 5, borderRadius: "50%", background: phase === 'ready' || phase === 'attested' ? "#4ade80" : "#fbbf24", animation: phase === 'grounding' || phase === 'structuring' ? "pulse 0.8s infinite" : "none", display: "inline-block" }} />
+          <span style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "rgba(255,255,255,0.6)" }}>
+            {phase === 'grounding' ? "Analysing clinical picture…" : phase === 'structuring' ? "Structuring assessment…" : phase === 'attested' ? "Attested" : "Ready"}
+          </span>
+        </span>
+      </div>
+
+      <div style={{ padding: "8px 10px" }}>
+
+        {/* Loading phases */}
+        {(phase === 'grounding' || phase === 'structuring') && (
+          <div style={{ padding: "8px 0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 5 }}>
+              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#0ea5e9", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+              <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#0284c7" }}>
+                {phase === 'grounding' ? "Analysing clinical guidelines…" : "Structuring assessment…"}
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 5 }}>
+              {["Vasopressor", "Antibiotics", "AKI", "Cultures"].map(l => (
+                <div key={l} style={{ padding: "3px 9px", background: "#f1f5f9", border: "1px solid #e2e8f0", borderRadius: 10, fontFamily: "Tahoma", fontSize: 8.5, color: "#94a3b8" }}>{l}</div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Ready / Attested state */}
+        {(phase === 'ready' || phase === 'attested') && (
+          <>
+            {/* LOS range + Two-Midnight badge */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 9 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
+                <span style={{ fontFamily: "'Courier New', monospace", fontSize: 22, fontWeight: 700, color: "#1e293b" }}>{losRange}</span>
+                <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#64748b" }}>expected inpatient stay</span>
+              </div>
+              {twoMid && (
+                <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#065f46", background: "#f0fdf4", border: "1px solid #6ee7b7", padding: "2px 8px", borderRadius: 10, fontWeight: 700 }}>
+                  ✓ Two-Midnight criteria met
+                </span>
+              )}
+            </div>
+
+            {/* Clinical driver chips */}
+            <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#94a3b8", marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.4 }}>Clinical drivers</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: phase === 'attested' ? 6 : 10 }}>
+              {drivers.map((d, i) => {
+                const c = typeColors[d.type] || typeColors.default;
+                const icon = DRIVER_ICONS[d.type] || DRIVER_ICONS.default;
+                return (
+                  <div key={i} style={{
+                    display: "inline-flex", alignItems: "center", gap: 5,
+                    background: c.bg, border: `1px solid ${c.border}`,
+                    borderRadius: 4, padding: "4px 8px",
+                  }}>
+                    <span style={{ fontSize: 10 }}>{icon}</span>
+                    <div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: c.color }}>{d.label}</div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#64748b" }}>{d.detail} · <span style={{ fontWeight: 600 }}>{d.est}</span></div>
+                    </div>
+                    {phase !== 'attested' && (
+                      <span onClick={() => removeDriver(i)} style={{ cursor: "pointer", color: "#94a3b8", fontSize: 9, marginLeft: 2, lineHeight: 1 }}>✕</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Modify panel */}
+            {phase !== 'attested' && modifyMode && (
+              <div style={{ marginBottom: 8, border: "1px solid #7dd3fc", borderRadius: 3, overflow: "hidden" }}>
+                <div style={{ padding: "4px 9px", background: "linear-gradient(135deg,#0ea5e9,#0284c7)", display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#fff", fontWeight: 600 }}>Docstribe Intelligence</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.7)" }}>will update the assessment</span>
+                  <button onClick={() => { setModifyMode(null); setDictDone(false); setModifyText(''); }} style={{ marginLeft: "auto", padding: "1px 6px", background: "rgba(255,255,255,0.15)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>✕</button>
+                </div>
+                <div style={{ padding: "8px 10px", background: "#f0f9ff" }}>
+                  {modifyMode === 'choose' && (
+                    <div style={{ display: "flex", gap: 7 }}>
+                      <button onClick={() => { setModifyMode('speak'); startDictate(); }} style={{ flex: 1, padding: "9px 0", background: "linear-gradient(135deg,#6d28d9,#4c1d95)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10, fontWeight: 600, cursor: "pointer", borderRadius: 3, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>🎤 Speak</button>
+                      <button onClick={() => setModifyMode('type')} style={{ flex: 1, padding: "9px 0", background: "#fff", color: "#0284c7", border: "1px solid #7dd3fc", fontFamily: "Tahoma", fontSize: 10, fontWeight: 600, cursor: "pointer", borderRadius: 3, display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>✏ Type</button>
+                    </div>
+                  )}
+                  {modifyMode === 'speak' && (
+                    dictating ? (
+                      <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                        <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#cc0000", animation: "pulse 0.6s infinite", display: "inline-block" }} />
+                        <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#cc0000", fontWeight: 600 }}>Listening…</span>
+                        <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>speak your assessment</span>
+                      </div>
+                    ) : dictDone ? (
+                      <>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#0284c7", fontWeight: 600, marginBottom: 4 }}>Transcribed:</div>
+                        <textarea value={modifyText} onChange={e => setModifyText(e.target.value)}
+                          style={{ width: "100%", height: 46, fontFamily: "Tahoma", fontSize: 9.5, padding: "4px 7px", border: "1px solid #7dd3fc", resize: "none", boxSizing: "border-box", marginBottom: 6 }} />
+                        <div style={{ display: "flex", gap: 5 }}>
+                          <button onClick={() => applyModification(modifyText)} style={{ padding: "5px 12px", background: "linear-gradient(135deg,#0ea5e9,#0284c7)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2, fontWeight: 600 }}>Update</button>
+                          <button onClick={() => { setDictDone(false); setModifyText(''); startDictate(); }} style={{ padding: "5px 9px", background: "#fff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Re-record</button>
+                        </div>
+                      </>
+                    ) : null
+                  )}
+                  {modifyMode === 'type' && (
+                    <>
+                      <textarea autoFocus value={modifyText} onChange={e => setModifyText(e.target.value)}
+                        placeholder="e.g. patient still vasopressor-dependent, expect longer stay…"
+                        style={{ width: "100%", height: 46, fontFamily: "Tahoma", fontSize: 9.5, padding: "4px 7px", border: "1px solid #7dd3fc", resize: "vertical", boxSizing: "border-box", marginBottom: 6 }} />
+                      <div style={{ display: "flex", gap: 5 }}>
+                        <button onClick={() => applyModification(modifyText)} disabled={modifyText.trim().length < 5} style={{ padding: "5px 12px", background: modifyText.trim().length >= 5 ? "linear-gradient(135deg,#0ea5e9,#0284c7)" : "#e5e7eb", color: modifyText.trim().length >= 5 ? "#fff" : "#9ca3af", border: "none", fontFamily: "Tahoma", fontSize: 9, cursor: modifyText.trim().length >= 5 ? "pointer" : "default", borderRadius: 2, fontWeight: 600 }}>Update</button>
+                        <button onClick={() => setModifyMode('choose')} style={{ padding: "5px 9px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Back</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Action row */}
+            {phase !== 'attested' ? (
+              <div style={{ display: "flex", gap: 7 }}>
+                <button onClick={() => setPhase('attested')} style={{ flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#059669,#047857)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, cursor: "pointer", borderRadius: 3 }}>
+                  ✓ Attest to this assessment
+                </button>
+                {!modifyMode && (
+                  <button onClick={() => setModifyMode('choose')} style={{ padding: "8px 12px", background: "#f0f9ff", color: "#0284c7", border: "1px solid #7dd3fc", fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 600, cursor: "pointer", borderRadius: 3 }}>✏/🎤 Modify</button>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#059669", fontWeight: 600 }}>✓ Attested — Dr. Patel · {new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>
+                <button onClick={() => setPhase('ready')} style={{ marginLeft: "auto", padding: "3px 9px", background: "#fff", color: "#9ca3af", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>Edit</button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const FALLBACK_DRIVERS = [
+  { type: "vasopressor",    label: "Vasopressor wean",     detail: "Norepi 0.08 mcg/kg/min → MAP goal",    est: "2–3 days" },
+  { type: "antibiotic",     label: "IV antibiotics",        detail: "Pip/Tazo → de-escalate per culture",    est: "5–7 days" },
+  { type: "culture",        label: "Cultures pending",      detail: "Blood ×2 · Urine Cx drawn",             est: "12–48h"   },
+  { type: "aki",            label: "AKI recovery",          detail: "Cr 2.8 from 1.4 — KDIGO Stage II",     est: "3–5 days" },
+  { type: "encephalopathy", label: "Mental status",         detail: "GCS 13 — sepsis-associated",            est: "with treatment" },
+];
+
+// ─── Supporting Evidence Card — editable, with OpenAI suggestions ────────────
+function SupportingEvidenceCard({ icon, text, sources }) {
+  const [mode, setMode] = useState(null);          // null | 'edit' | 'dictate'
+  const [customText, setCustomText] = useState('');
+  const [confirmedText, setConfirmedText] = useState(null);
+  const [aiSuggestions, setAiSuggestions] = useState(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const [dictDone, setDictDone] = useState(false);
+
+  const displayText = confirmedText || text;
+  const isEdited = !!confirmedText;
+
+  const getAISuggestions = async () => {
+    setAiLoading(true);
+    setAiSuggestions(null);
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (apiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are a clinical documentation specialist. Here is the full patient context:\n${PATIENT_CONTEXT}\n\nGenerate concise, clinically precise inpatient admission justifications — single sentences, appropriate for a physician attestation.` },
+              { role: 'user', content: `The physician wants to modify this inpatient admission evidence statement:\n"${displayText}"\n\nGenerate exactly 3 alternative phrasings that are clinically accurate for this patient. Vary the angle — one focused on the lab data, one on the clinical intervention, one on the risk of deterioration. Return ONLY a JSON array of 3 strings, no extra text.` }
+            ],
+            temperature: 0.3, max_tokens: 350,
+          }),
+        });
+        const data = await res.json();
+        const parsed = JSON.parse(data.choices[0].message.content.trim());
+        setAiSuggestions(parsed);
+      } catch {
+        setAiSuggestions(FALLBACK_SUGGESTIONS[text] || DEFAULT_FALLBACKS);
+      }
+    } else {
+      // No API key — use curated fallbacks
+      await new Promise(r => setTimeout(r, 900)); // simulate latency
+      setAiSuggestions(FALLBACK_SUGGESTIONS[text] || DEFAULT_FALLBACKS);
+    }
+    setAiLoading(false);
+  };
+
+  const startDictate = () => {
+    setDictating(true);
+    setDictDone(false);
+    setTimeout(() => { setDictating(false); setDictDone(true); setCustomText(displayText); }, 2200);
+  };
+
+  const confirm = (val) => {
+    if (val && val.trim()) { setConfirmedText(val.trim()); setMode(null); setCustomText(''); setAiSuggestions(null); setDictDone(false); }
+  };
+
+  // ── Default view ──
+  if (!mode) return (
+    <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 4, marginBottom: 6, overflow: "hidden" }}>
+      <div style={{ padding: "7px 10px", display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <span style={{ fontSize: 13, flexShrink: 0, marginTop: 1 }}>{icon}</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#1a1a1a", lineHeight: 1.5, fontWeight: 600, flex: 1 }}>
+          {displayText}
+          {isEdited && <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", fontWeight: 400, marginLeft: 6, fontStyle: "italic" }}>edited</span>}
+        </span>
+        <button onClick={() => { setCustomText(displayText); setMode('edit'); }} style={{
+          flexShrink: 0, padding: "2px 8px", background: "transparent", color: "#9ca3af",
+          border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2,
+        }}>Edit</button>
+      </div>
+      <div style={{ padding: "0 10px 7px 33px", display: "flex", flexWrap: "wrap", gap: 4 }}>
+        {sources.map((s, i) => (
+          <div key={i} style={{ display: "inline-flex", gap: 4, background: s.bg, border: `1px solid ${s.color}33`, borderRadius: 2, padding: "2px 6px" }}>
+            <span style={{ fontSize: 7.5, fontWeight: 700, color: s.color, whiteSpace: "nowrap" }}>{s.label}</span>
+            {s.detail && <span style={{ fontSize: 7.5, color: "#555", fontStyle: "italic" }}>{s.detail}</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  // ── Edit mode ──
+  if (mode === 'edit') return (
+    <div style={{ border: "1px solid #93c5fd", borderRadius: 4, marginBottom: 6, overflow: "hidden", background: "#f8faff" }}>
+      <div style={{ padding: "6px 10px", background: "#eff6ff", borderBottom: "1px solid #bfdbfe", display: "flex", gap: 6, alignItems: "center" }}>
+        <span style={{ fontSize: 13 }}>{icon}</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1e40af", flex: 1 }}>Edit this justification or get AI-suggested alternatives:</span>
+        <button onClick={() => { setMode(null); setCustomText(''); setAiSuggestions(null); }} style={{ padding: "1px 7px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>Cancel</button>
+      </div>
+      <div style={{ padding: "10px 12px" }}>
+        {/* Textarea */}
+        <textarea
+          autoFocus
+          value={customText}
+          onChange={e => setCustomText(e.target.value)}
+          style={{ width: "100%", height: 60, fontFamily: "Tahoma", fontSize: 10, padding: "5px 7px", border: "1px solid #93c5fd", resize: "vertical", boxSizing: "border-box", color: "#222", background: "#fff", lineHeight: 1.55 }}
+        />
+        <div style={{ display: "flex", gap: 5, marginTop: 5, flexWrap: "wrap" }}>
+          <button onClick={() => confirm(customText)} disabled={customText.trim().length < 5} style={{ padding: "5px 12px", background: customText.trim().length >= 5 ? "linear-gradient(180deg,#059669,#047857)" : "#e5e7eb", color: customText.trim().length >= 5 ? "#fff" : "#9ca3af", border: "none", fontFamily: "Tahoma", fontSize: 9.5, cursor: customText.trim().length >= 5 ? "pointer" : "default", borderRadius: 2 }}>
+            Use this
+          </button>
+          <button onClick={() => { setMode('dictate'); startDictate(); }} style={{ padding: "5px 10px", background: "#f5f3ff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2 }}>
+            🎤 Dictate
+          </button>
+          <button onClick={getAISuggestions} disabled={aiLoading} style={{ padding: "5px 10px", background: aiLoading ? "#f3f4f6" : "#fff", color: aiLoading ? "#9ca3af" : "#1e40af", border: "1px solid #93c5fd", fontFamily: "Tahoma", fontSize: 9.5, cursor: aiLoading ? "default" : "pointer", borderRadius: 2 }}>
+            {aiLoading ? "Thinking…" : "✨ Suggest alternatives"}
+          </button>
+        </div>
+
+        {/* AI suggestions */}
+        {aiSuggestions && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#888", marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.3 }}>AI-suggested alternatives — click to use</div>
+            {aiSuggestions.map((s, i) => (
+              <div key={i} onClick={() => confirm(s)} style={{ padding: "6px 8px", marginBottom: 4, border: "1px solid #bfdbfe", background: "#fff", cursor: "pointer", fontFamily: "Tahoma", fontSize: 9.5, color: "#1e3a5f", lineHeight: 1.5, borderRadius: 2 }}
+                onMouseEnter={e => e.currentTarget.style.background = "#eff6ff"}
+                onMouseLeave={e => e.currentTarget.style.background = "#fff"}
+              >
+                {s}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  // ── Dictate mode ──
+  return (
+    <div style={{ border: "1px solid #a78bfa", borderRadius: 4, marginBottom: 6, overflow: "hidden", background: "#faf5ff" }}>
+      <div style={{ padding: "6px 10px", background: "#f5f3ff", borderBottom: "1px solid #a78bfa", display: "flex", gap: 6, alignItems: "center" }}>
+        <span style={{ fontSize: 13 }}>{icon}</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#5b21b6", flex: 1 }}>Ambient capture</span>
+      </div>
+      <div style={{ padding: "10px 12px" }}>
+        {dictating && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0" }}>
+            <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#cc0000", animation: "pulse 0.6s infinite", display: "inline-block" }} />
+            <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#cc0000", fontWeight: 600 }}>Listening… speak your justification</span>
+            <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Ambient capture active</span>
+          </div>
+        )}
+        {dictDone && (
+          <div>
+            <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#5b21b6", fontWeight: 700, marginBottom: 5 }}>Transcribed — review and edit before saving:</div>
+            <textarea value={customText} onChange={e => setCustomText(e.target.value)} style={{ width: "100%", height: 56, fontFamily: "Tahoma", fontSize: 10, padding: "5px 7px", border: "1px solid #a78bfa", resize: "vertical", boxSizing: "border-box", color: "#222", background: "#fff", lineHeight: 1.5 }} />
+            <div style={{ display: "flex", gap: 5, marginTop: 6 }}>
+              <button onClick={() => confirm(customText)} style={{ padding: "5px 12px", background: "linear-gradient(180deg,#059669,#047857)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2 }}>Use this</button>
+              <button onClick={() => setMode('edit')} style={{ padding: "5px 10px", background: "#fff", color: "#374151", border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2 }}>Edit text</button>
+              <button onClick={() => { setDictDone(false); setCustomText(''); startDictate(); }} style={{ padding: "5px 10px", background: "#fff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2 }}>Re-record</button>
+              <button onClick={() => { setMode(null); setDictDone(false); setCustomText(''); }} style={{ padding: "5px 10px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2 }}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Curated fallbacks when no API key is present
+const FALLBACK_SUGGESTIONS = {
+  "Vasopressor-dependent — Norepinephrine 0.08 mcg/kg/min active": [
+    "Hemodynamic instability requiring continuous vasopressor support — norepinephrine 0.08 mcg/kg/min to maintain MAP ≥65 despite 30 mL/kg IVF resuscitation.",
+    "Septic shock with refractory hypotension — lactate 4.2 mmol/L, vasopressor requirement precludes safe management in observation status.",
+    "Cardiovascular organ dysfunction (Sepsis-3): vasopressor-dependent MAP, inadequate without ICU-level hemodynamic monitoring and titration.",
+  ],
+  "Expected LOS 4–6 days — Two-Midnight criteria satisfied": [
+    "Clinical trajectory — vasopressor wean, IV antibiotics, and AKI recovery — requires 4–6 days of inpatient management; Two-Midnight threshold clearly met.",
+    "Septic shock with multi-organ dysfunction: blood cultures pending (12–48h), minimum 5-day IV antibiotic course, serial organ function monitoring — all require inpatient level of care.",
+    "Physician expectation at time of admission: ≥2 midnights of medically necessary care based on septic shock severity, pending cultures, and vasopressor requirement.",
+  ],
+  "3 organ dysfunctions: renal · circulatory · CNS": [
+    "Multi-organ dysfunction syndrome: cardiovascular (vasopressor-dependent), renal (AKI KDIGO II, Cr 2.8), and CNS (GCS 13, metabolic encephalopathy) — SOFA score 8.",
+    "Sepsis-associated organ failure affecting 3 systems: hemodynamic instability, acute kidney injury requiring renal-dose antibiotic adjustment, and altered mental status.",
+    "Three-system organ dysfunction in septic shock — renal: AKI Stage II; circulatory: MAP 54 requiring vasopressor; CNS: GCS 13, metabolic encephalopathy — hospital-level monitoring required.",
+  ],
+};
+const DEFAULT_FALLBACKS = [
+  "Clinical condition supports inpatient-level care — hospital monitoring required for safe management.",
+  "Severity of illness and intensity of service require acute inpatient resources.",
+  "Physician assessment: patient requires care that cannot safely be provided in observation or outpatient setting.",
+];
+
+// ─── Criteria Tab Content — handles met + missing criteria uniformly ──────────
+function CriteriaTabContent({ bg, criteria, criteriaDocState, openKey, setOpenKey, customText, setCustomText, onDocument, children }) {
+  return (
+    <div style={{ padding: "8px 10px", background: bg }}>
+      {criteria.map(c => {
+        const isDone = c.documented;
+        const isOpen = openKey === c.key;
+
+        return (
+          <div key={c.key} style={{
+            marginBottom: 7, border: `1px solid ${isDone ? "#d1fae5" : "#fde68a"}`,
+            background: isDone ? "#fff" : "#fffbeb", borderRadius: 3, overflow: "hidden",
+          }}>
+            {/* Header row */}
+            <div style={{ padding: "5px 8px", display: "flex", gap: 7, alignItems: "flex-start" }}>
+              <span style={{
+                width: 16, height: 16, borderRadius: "50%", flexShrink: 0, marginTop: 1,
+                background: isDone ? "#059669" : "#f59e0b",
+                color: "#fff", fontSize: 8, fontWeight: 700,
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
+                {isDone ? "✓" : "!"}
+              </span>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: isDone ? "#1a1a1a" : "#92400e" }}>{c.text}</div>
+                {isDone && c.docText && (
+                  <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", fontStyle: "italic", marginTop: 2 }}>✓ "{c.docText}"</div>
+                )}
+                {!isDone && (
+                  <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#b45309", marginTop: 2 }}>not yet documented</div>
+                )}
+              </div>
+              {!isDone && (
+                <button onClick={() => setOpenKey(isOpen ? null : c.key)} style={{
+                  flexShrink: 0, padding: "2px 8px", background: isOpen ? "#fef3c7" : "#f59e0b",
+                  color: isOpen ? "#92400e" : "#fff", border: "1px solid #f59e0b",
+                  fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2,
+                }}>{isOpen ? "Close" : "Document"}</button>
+              )}
+            </div>
+
+            {/* Source chips — for met criteria */}
+            {isDone && c.sources.length > 0 && (
+              <div style={{ padding: "0 8px 6px 31px", display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {c.sources.map((s, si) => (
+                  <div key={si} style={{ display: "inline-flex", gap: 4, background: s.bg, border: `1px solid ${s.color}33`, borderRadius: 2, padding: "2px 6px" }}>
+                    <span style={{ fontSize: 7.5, fontWeight: 700, color: s.color, whiteSpace: "nowrap" }}>{s.label}</span>
+                    {s.detail && <span style={{ fontSize: 7.5, color: "#555", fontStyle: "italic" }}>{s.detail}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Missing criterion — expanded doc panel */}
+            {!isDone && isOpen && (
+              <div style={{ padding: "8px 10px 10px 10px", borderTop: "1px solid #fde68a", background: "#fffef0" }}>
+                {/* What chart data supports */}
+                <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", marginBottom: 7, lineHeight: 1.5 }}>
+                  <span style={{ fontWeight: 600, color: "#003366" }}>Chart supports documenting this: </span>{c.chartSupports}
+                </div>
+
+                {/* Quick options */}
+                <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#888", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 }}>Quick add</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 9 }}>
+                  {c.docOptions.map((opt, oi) => (
+                    <button key={oi} onClick={() => onDocument(c.key, opt.text)} style={{
+                      width: "100%", padding: "6px 8px", textAlign: "left",
+                      background: oi === 0 ? "linear-gradient(180deg,#059669,#047857)" : "#fff",
+                      color: oi === 0 ? "#fff" : "#1e40af",
+                      border: oi === 0 ? "none" : "1px solid #93c5fd",
+                      fontFamily: "Tahoma", fontSize: 8.5, cursor: "pointer", borderRadius: 2, lineHeight: 1.4,
+                    }}>{opt.label}</button>
+                  ))}
+                </div>
+
+                {/* Write your own */}
+                <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#888", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 }}>Or write your own</div>
+                <textarea
+                  value={customText}
+                  onChange={e => setCustomText(e.target.value)}
+                  placeholder="Type your own wording for this criterion..."
+                  style={{ width: "100%", height: 56, fontFamily: "Tahoma", fontSize: 9, padding: "5px 6px", border: "1px solid #fde68a", resize: "vertical", boxSizing: "border-box", color: "#222", background: "#fff", lineHeight: 1.5 }}
+                />
+                <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
+                  <button onClick={() => onDocument(c.key, customText.trim())} disabled={customText.trim().length < 5} style={{
+                    padding: "5px 12px", background: customText.trim().length >= 5 ? "linear-gradient(180deg,#059669,#047857)" : "#e5e7eb",
+                    color: customText.trim().length >= 5 ? "#fff" : "#9ca3af",
+                    border: "none", fontFamily: "Tahoma", fontSize: 9, cursor: customText.trim().length >= 5 ? "pointer" : "default", borderRadius: 2,
+                  }}>Add to note</button>
+                  <button onClick={() => { setOpenKey(null); setCustomText(''); }} style={{
+                    padding: "5px 10px", background: "#fff", color: "#6b7280",
+                    border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2,
+                  }}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {children}
+    </div>
+  );
+}
+
+// ─── CDI Option Card — zero-friction: AI pre-generates, Gemini handles modify ─
+function CDIOptionCard({ card, idx, answered, onAnswer }) {
+  const [generating,   setGenerating]   = useState(true);
+  const [noteText,     setNoteText]     = useState('');
+  const [modifyMode,   setModifyMode]   = useState(null);  // null | 'choose' | 'speak' | 'type'
+  const [modifyText,   setModifyText]   = useState('');
+  const [dictating,    setDictating]    = useState(false);
+  const [dictDone,     setDictDone]     = useState(false);
+  const [reformatting, setReformatting] = useState(false);
+
+  const codes = ["R65.21", "N17.9", "G93.41"];
+  const code  = codes[idx];
+
+  // ── Auto-generate on mount via OpenAI ──
+  useEffect(() => { autoGenerate(); }, []);
+
+  const autoGenerate = async () => {
+    setGenerating(true);
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (apiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are a clinical documentation specialist embedded in an EHR.\nPatient context:\n${PATIENT_CONTEXT}\n\nGenerate a single concise paragraph for the Assessment & Plan section. Include the relevant ICD-10 code. 2-3 sentences maximum. No bullet points.` },
+              { role: 'user', content: `Clinical signal: ${card.evidence}\nContext: ${card.gap}\nGenerate the A&P documentation for this finding.` },
+            ],
+            temperature: 0.2, max_tokens: 120,
+          }),
+        });
+        const data = await res.json();
+        setNoteText(data.choices[0].message.content.trim());
+      } catch { setNoteText(card.noteLines[0]); }
+    } else {
+      await new Promise(r => setTimeout(r, 700));
+      setNoteText(card.noteLines[0]);
+    }
+    setGenerating(false);
+  };
+
+  // ── Reformat via Gemini Flash (ambient modify) ──
+  const reformatWithGemini = async (input) => {
+    setReformatting(true);
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    const prompt = `You are a clinical documentation assistant in an EHR.
+
+Current note text: "${noteText}"
+Physician's modification (spoken or typed): "${input}"
+Clinical context: ${card.evidence}
+
+Update the note text to reflect the physician's input. Keep it as a single clinical paragraph, 2-3 sentences, include the ICD-10 code where indicated. No bullet points.`;
+
+    if (geminiKey) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          }
+        );
+        const data = await res.json();
+        setNoteText(data.candidates[0].content.parts[0].text.trim());
+      } catch { setNoteText(input); }
+    } else {
+      await new Promise(r => setTimeout(r, 600));
+      setNoteText(`${input} — (${code})`);
+    }
+    setReformatting(false);
+    setModifyMode(null);
+    setDictDone(false);
+    setModifyText('');
+  };
+
+  // ── Simulated ambient dictation ──
+  const startDictate = () => {
+    setDictating(true); setDictDone(false);
+    const examples = [
+      "confirmed septic shock, vasopressor dependent, lactate still elevated, meeting sepsis-3 criteria",
+      "aki stage two confirmed, prerenal from the sepsis, creatinine has doubled, closely monitoring",
+      "fits metabolic encephalopathy, gcs 13, ct came back negative, no sedatives on board",
+    ];
+    setTimeout(() => {
+      setDictating(false); setDictDone(true);
+      setModifyText(examples[idx] || examples[0]);
+    }, 2200);
+  };
+
+  const confirmAdd = () => {
+    const textWithCode = noteText.includes(code) ? noteText : `${code} — ${noteText}`;
+    onAnswer(textWithCode);
+  };
+
+  // ── Answered state ──
+  if (answered) {
+    const isAdded    = answered.includes(code);
+    const isDeclined = !isAdded;
+    return (
+      <div style={{ padding: "8px 12px", marginBottom: 8, background: isAdded ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isAdded ? "#6ee7b7" : "#e5e7eb"}`, borderRadius: 3 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 14 }}>{isAdded ? "✓" : "–"}</span>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: isAdded ? "#065f46" : "#9ca3af" }}>{card.add}</div>
+            {isAdded && <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#065f46", lineHeight: 1.6, marginTop: 2 }}>{answered.replace(/^[A-Z0-9.]+\s—\s/, '')}</div>}
+          </div>
+          <span style={{ fontFamily: "Tahoma", fontSize: 8, color: isAdded ? "#059669" : "#9ca3af", fontWeight: 700 }}>{isAdded ? "In note" : "Skipped"}</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ border: "1px solid #e2e8f0", background: "#fff", marginBottom: 10, borderRadius: 4, overflow: "hidden" }}>
+
+      {/* Signal header */}
+      <div style={{ padding: "8px 12px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+        <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 3 }}>📡 {card.evidence}</div>
+        <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.55 }}>{card.gap}</div>
+      </div>
+
+      <div style={{ padding: "10px 12px" }}>
+
+        {/* ── Generating / Reformatting state ── */}
+        {(generating || reformatting) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0" }}>
+            <span style={{ width: 7, height: 7, borderRadius: "50%", background: reformatting ? "#0ea5e9" : "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+            <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: reformatting ? "#0ea5e9" : "#5b21b6" }}>
+              {reformatting ? "Updating note…" : "Preparing note text…"}
+            </span>
+            {reformatting && <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#94a3b8" }}></span>}
+          </div>
+        )}
+
+        {/* ── Main interaction (not generating/reformatting) ── */}
+        {!generating && !reformatting && (
+          <>
+            {/* Editable AI note text */}
+            <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#059669", fontWeight: 700, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 }}>
+              ✨ Ready to add — edit if needed:
+            </div>
+            <textarea
+              value={noteText}
+              onChange={e => setNoteText(e.target.value)}
+              style={{ width: "100%", height: 72, fontFamily: "Tahoma", fontSize: 10, padding: "7px 9px", border: "1px solid #c4b5fd", background: "#faf5ff", resize: "vertical", boxSizing: "border-box", color: "#1e1b4b", lineHeight: 1.65, marginBottom: 8 }}
+            />
+
+            {/* ── Modify panel (shown when physician taps Modify) ── */}
+            {modifyMode && modifyMode !== null && (
+              <div style={{ marginBottom: 9, border: "1px solid #7dd3fc", borderRadius: 3, overflow: "hidden" }}>
+                <div style={{ padding: "5px 10px", background: "linear-gradient(135deg,#0ea5e9,#0284c7)", display: "flex", alignItems: "center", gap: 7 }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#fff", fontWeight: 600 }}>Docstribe</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.75)" }}>— will update your note</span>
+                  <button onClick={() => { setModifyMode(null); setDictDone(false); setDictating(false); setModifyText(''); }} style={{ marginLeft: "auto", padding: "1px 7px", background: "rgba(255,255,255,0.15)", color: "#fff", border: "1px solid rgba(255,255,255,0.3)", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>✕</button>
+                </div>
+
+                <div style={{ padding: "8px 10px", background: "#f0f9ff" }}>
+
+                  {/* Choose mode */}
+                  {modifyMode === 'choose' && (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button onClick={() => { setModifyMode('speak'); startDictate(); }} style={{
+                        flex: 1, padding: "10px 0", background: "linear-gradient(135deg,#6d28d9,#4c1d95)",
+                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
+                        fontWeight: 600, cursor: "pointer", borderRadius: 3,
+                        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                      }}>🎤 Speak your change</button>
+                      <button onClick={() => setModifyMode('type')} style={{
+                        flex: 1, padding: "10px 0", background: "#fff", color: "#0284c7",
+                        border: "1px solid #7dd3fc", fontFamily: "Tahoma", fontSize: 10,
+                        fontWeight: 600, cursor: "pointer", borderRadius: 3,
+                        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                      }}>✏ Type your change</button>
+                    </div>
+                  )}
+
+                  {/* Speak mode */}
+                  {modifyMode === 'speak' && (
+                    <div>
+                      {dictating && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0" }}>
+                          <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#cc0000", animation: "pulse 0.6s infinite", display: "inline-block" }} />
+                          <span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#cc0000", fontWeight: 600 }}>Listening…</span>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Ambient capture active</span>
+                        </div>
+                      )}
+                      {dictDone && (
+                        <>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#0284c7", fontWeight: 600, marginBottom: 4 }}>Transcribed — edit if needed:</div>
+                          <textarea value={modifyText} onChange={e => setModifyText(e.target.value)}
+                            style={{ width: "100%", height: 52, fontFamily: "Tahoma", fontSize: 9.5, padding: "5px 7px", border: "1px solid #7dd3fc", resize: "none", boxSizing: "border-box", color: "#222", background: "#fff", marginBottom: 7 }} />
+                          <div style={{ display: "flex", gap: 5 }}>
+                            <button onClick={() => reformatWithGemini(modifyText)} disabled={modifyText.trim().length < 4} style={{ padding: "6px 14px", background: "linear-gradient(135deg,#0ea5e9,#0284c7)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2, fontWeight: 600 }}>Update</button>
+                            <button onClick={() => { setDictDone(false); setModifyText(''); startDictate(); }} style={{ padding: "6px 10px", background: "#fff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Re-record</button>
+                            <button onClick={() => setModifyMode('choose')} style={{ padding: "6px 10px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Back</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Type mode */}
+                  {modifyMode === 'type' && (
+                    <div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#0284c7", fontWeight: 600, marginBottom: 4 }}>Describe your change:</div>
+                      <textarea
+                        autoFocus
+                        value={modifyText}
+                        onChange={e => setModifyText(e.target.value)}
+                        placeholder="e.g. patient improving, vasopressor weaning, still monitoring…"
+                        style={{ width: "100%", height: 56, fontFamily: "Tahoma", fontSize: 9.5, padding: "5px 7px", border: "1px solid #7dd3fc", resize: "vertical", boxSizing: "border-box", color: "#222", background: "#fff", lineHeight: 1.5, marginBottom: 7 }}
+                      />
+                      <div style={{ display: "flex", gap: 5 }}>
+                        <button onClick={() => reformatWithGemini(modifyText)} disabled={modifyText.trim().length < 4} style={{
+                          padding: "6px 14px",
+                          background: modifyText.trim().length >= 4 ? "linear-gradient(135deg,#0ea5e9,#0284c7)" : "#e5e7eb",
+                          color: modifyText.trim().length >= 4 ? "#fff" : "#9ca3af",
+                          border: "none", fontFamily: "Tahoma", fontSize: 9.5,
+                          cursor: modifyText.trim().length >= 4 ? "pointer" : "default", borderRadius: 2, fontWeight: 600,
+                        }}>Update</button>
+                        <button onClick={() => setModifyMode('choose')} style={{ padding: "6px 10px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Back</button>
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+              </div>
+            )}
+
+            {/* ── Primary action row ── */}
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button onClick={confirmAdd} style={{
+                flex: 1, padding: "9px 0",
+                background: "linear-gradient(180deg,#059669,#047857)",
+                color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
+                fontWeight: 700, cursor: "pointer", borderRadius: 3,
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+              }}>✓ Add to note</button>
+              {!modifyMode && (
+                <button onClick={() => setModifyMode('choose')} style={{
+                  padding: "9px 14px", background: "#f0f9ff", color: "#0284c7",
+                  border: "1px solid #7dd3fc", fontFamily: "Tahoma", fontSize: 10,
+                  fontWeight: 600, cursor: "pointer", borderRadius: 3,
+                  display: "flex", alignItems: "center", gap: 5,
+                }}>✏/🎤 Modify</button>
+              )}
+              <button onClick={() => onAnswer("not applicable")} style={{
+                padding: "9px 12px", background: "#fff", color: "#9ca3af",
+                border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10,
+                cursor: "pointer", borderRadius: 3,
+              }}>Skip</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Order Intelligence Panel — AI suggests clinical orders, physician chats + orders ────
+function OrderIntelligencePanel({ answers, suspectedCodes = [], onAddendum }) {
+  const [loading,       setLoading]      = useState(true);
+  const [orders,        setOrders]       = useState([]);
+  const [chatKey,       setChatKey]      = useState(null);
+  const [chatLog,       setChatLog]      = useState({});
+  const [freeText,      setFreeText]     = useState('');
+  const [freeTextMode,  setFreeTextMode] = useState(false);
+  const [freeOrdered,   setFreeOrdered]  = useState([]);
+  const [chatInput,     setChatInput]    = useState('');
+  const [chatLoading,   setChatLoading]  = useState(false);
+  const [ordered,       setOrdered]      = useState({});
+  const [dictating,     setDictating]    = useState(false);
+
+  useEffect(() => { generateOrders(); }, [JSON.stringify(suspectedCodes)]);
+
+  const generateOrders = async () => {
+    setLoading(true);
+    const apiKey    = import.meta.env.VITE_OPENAI_API_KEY;
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+
+    // Build context: suspected diagnoses drive the order suggestions
+    const suspectList = suspectedCodes.length > 0
+      ? suspectedCodes.map(s => `${s.desc} (${s.code}) — ${s.evidence} — confirm order: ${s.confirmOrder}`).join('\n')
+      : 'No specific suspected codes yet.';
+
+    const patientCtx = `Septic Shock (R65.21), AKI Stage II (N17.9). On Norepinephrine, Pip/Tazo IV. Day 0 admission.`;
+
+    // Step 1 — Gemini grounds orders in clinical guidelines for these specific suspects
+    let guidelineContext = '';
+    if (geminiKey && suspectedCodes.length > 0) {
+      try {
+        const suspects = suspectedCodes.map(s => s.desc).join(', ');
+        const gr = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text:
+              `Clinical guidelines: what are the recommended next diagnostic steps to confirm or rule out ${suspects} in a patient with septic shock and AKI? Include specific lab, imaging, and clinical orders per IDSA/ATS/KDIGO guidelines.`
+            }] }], tools: [{ google_search: {} }] })
+          }
+        );
+        const gd = await gr.json();
+        guidelineContext = gd.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } catch {}
+    }
+
+    // Step 2 — OpenAI structures targeted orders
+    if (apiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are Docstribe, a clinical intelligence system.
+
+Generate two groups of orders:
+
+GROUP 1 — "Investigations for suspects": Labs or imaging specifically to confirm or rule out the suspected diagnoses. These are diagnostic.
+
+GROUP 2 — "Next best actions": Immediate clinical actions the physician should take right now based on clinical guidelines for this patient's active diagnoses. These are therapeutic/management.
+
+Suspected diagnoses:
+${suspectList || 'None identified yet — use active diagnoses.'}
+
+Patient: ${patientCtx}
+Guideline context: ${guidelineContext || 'Use standard sepsis/AKI/KDIGO/Sepsis-3 guidelines.'}
+
+Return ONLY JSON — 2-3 orders per group, no generic suggestions:
+{"orders":[
+  {"id":"1","group":"investigations","category":"Lab","title":"...","rationale":"...","impact":"...","noteText":"Plan: ..."},
+  {"id":"2","group":"investigations","category":"Imaging","title":"...","rationale":"...","impact":"...","noteText":"Plan: ..."},
+  {"id":"3","group":"actions","category":"Medication","title":"...","rationale":"...","impact":"...","noteText":"Plan: ..."},
+  {"id":"4","group":"actions","category":"Monitoring","title":"...","rationale":"...","impact":"...","noteText":"Plan: ..."}
+]}` },
+              { role: 'user', content: 'Generate grouped orders.' },
+            ],
+            temperature: 0.2, max_tokens: 500,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const data = await res.json();
+        setOrders(JSON.parse(data.choices[0].message.content).orders || FALLBACK_ORDERS);
+      } catch { setOrders(FALLBACK_ORDERS); }
+    } else {
+      await new Promise(r => setTimeout(r, 800));
+      setOrders(FALLBACK_ORDERS);
+    }
+    setLoading(false);
+  };
+
+  const sendChat = async (orderId, question) => {
+    if (!question.trim()) return;
+    const log = chatLog[orderId] || [];
+    const order = orders.find(o => o.id === orderId);
+    setChatLog(prev => ({ ...prev, [orderId]: [...log, { role: 'physician', text: question }] }));
+    setChatInput('');
+    setChatLoading(true);
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (apiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are Docstribe, a clinical AI assistant. Order under discussion: "${order?.title}". Patient: Septic Shock, AKI II, Encephalopathy, on vasopressors. Answer concisely and clinically. 2-3 sentences max.` },
+              ...log.map(m => ({ role: m.role === 'physician' ? 'user' : 'assistant', content: m.text })),
+              { role: 'user', content: question },
+            ],
+            temperature: 0.3, max_tokens: 150,
+          }),
+        });
+        const data = await res.json();
+        setChatLog(prev => ({ ...prev, [orderId]: [...(prev[orderId]||[]), { role: 'docstribe', text: data.choices[0].message.content.trim() }] }));
+      } catch {
+        setChatLog(prev => ({ ...prev, [orderId]: [...(prev[orderId]||[]), { role: 'docstribe', text: "Unable to respond right now. Please try again." }] }));
+      }
+    } else {
+      await new Promise(r => setTimeout(r, 700));
+      setChatLog(prev => ({ ...prev, [orderId]: [...(prev[orderId]||[]), { role: 'docstribe', text: `Regarding ${order?.title}: ${order?.rationale}. Consider the patient's current AKI and vasopressor requirement when deciding.` }] }));
+    }
+    setChatLoading(false);
+  };
+
+  const startDictate = (orderId) => {
+    setDictating(true);
+    setTimeout(() => {
+      setDictating(false);
+      setChatInput("what are the alternatives given the patient has stage two aki?");
+    }, 2000);
+  };
+
+  const placeOrder = (order) => {
+    setOrdered(prev => ({ ...prev, [order.id]: true }));
+    onAddendum && onAddendum(order.noteText);
+  };
+
+  const catColors = {
+    Labs:     { bg: "#ecfeff", border: "#67e8f9", text: "#0e7490" },
+    Imaging:  { bg: "#eff6ff", border: "#93c5fd", text: "#1e40af" },
+    Consult:  { bg: "#f5f3ff", border: "#a78bfa", text: "#5b21b6" },
+    Meds:     { bg: "#f0fdf4", border: "#6ee7b7", text: "#065f46" },
+    Monitoring:{ bg: "#fff7ed", border: "#fdba74", text: "#c2410c" },
+    default:  { bg: "#f8fafc", border: "#e2e8f0", text: "#475569" },
+  };
+
+  return (
+    <div style={{ marginTop: 14, border: "1px solid #e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+      {/* Header */}
+      <div style={{ padding: "6px 10px", background: "linear-gradient(135deg,#1e293b,#334155)", display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ fontSize: 12 }}>💡</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: "#fff" }}>Suggested Clinical Actions</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.5)", marginLeft: 2 }}>Docstribe Intelligence · discuss or order</span>
+      </div>
+
+      <div style={{ padding: "8px 10px", background: "#f8fafc" }}>
+        {loading ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 0" }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+            <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>Analysing patient context…</span>
+          </div>
+        ) : (
+          <div>
+            {/* Group 1: Investigations for suspects */}
+            {orders.filter(o => o.group === 'investigations' || !o.group).length > 0 && (
+              <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#0e7490", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 5 }}>
+                🔬 Investigations for suspects
+              </div>
+            )}
+            {orders.filter(o => o.group === 'investigations' || (!o.group && ['Labs','Lab','Imaging','Culture'].includes(o.category))).map(order => {
+              const col = catColors[order.category] || catColors.default;
+              const isOrdered = ordered[order.id];
+              const isOpen = chatKey === order.id;
+              const log = chatLog[order.id] || [];
+
+              return (
+                <div key={order.id} style={{ border: `1px solid ${isOrdered ? "#6ee7b7" : col.border}`, borderRadius: 3, marginBottom: 7, overflow: "hidden", background: isOrdered ? "#f0fdf4" : "#fff" }}>
+                  {/* Order row */}
+                  <div style={{ padding: "6px 9px", display: "flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: col.text, background: col.bg, border: `1px solid ${col.border}`, padding: "1px 6px", borderRadius: 10, whiteSpace: "nowrap" }}>{order.category}</span>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: isOrdered ? "#065f46" : "#1a1a1a" }}>{order.title}</div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#64748b", lineHeight: 1.4 }}>{order.rationale}</div>
+                    </div>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7.5, background: "#f0fdf4", color: "#059669", border: "1px solid #86efac", padding: "1px 6px", borderRadius: 10, whiteSpace: "nowrap" }}>{order.impact}</span>
+                  </div>
+
+                  {/* Actions */}
+                  {!isOrdered ? (
+                    <div style={{ padding: "0 9px 7px 9px", display: "flex", gap: 6 }}>
+                      <button onClick={() => placeOrder(order)} style={{
+                        padding: "5px 12px", background: "linear-gradient(180deg,#059669,#047857)",
+                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9.5,
+                        fontWeight: 700, cursor: "pointer", borderRadius: 2,
+                      }}>+ Add to plan</button>
+                      <button onClick={() => { setChatKey(isOpen ? null : order.id); setChatInput(''); }} style={{
+                        padding: "5px 10px", background: isOpen ? "#ede9fe" : "#f5f3ff",
+                        color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma",
+                        fontSize: 9.5, fontWeight: 600, cursor: "pointer", borderRadius: 2,
+                      }}>💬 {isOpen ? "Close" : "Discuss"}</button>
+                    </div>
+                  ) : (
+                    <div style={{ padding: "0 9px 6px 9px" }}>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#059669", fontWeight: 600 }}>✓ Added to plan · reflected in note</span>
+                    </div>
+                  )}
+
+                  {/* Chat panel */}
+                  {isOpen && (
+                    <div style={{ borderTop: "1px solid #e9d5ff", background: "#faf5ff", padding: "8px 9px" }}>
+                      {/* Chat log */}
+                      {log.length > 0 && (
+                        <div style={{ marginBottom: 7, maxHeight: 120, overflowY: "auto" }}>
+                          {log.map((m, i) => (
+                            <div key={i} style={{ marginBottom: 5 }}>
+                              <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: m.role === 'physician' ? "#1e40af" : "#5b21b6", fontWeight: 700, marginBottom: 1 }}>
+                                {m.role === 'physician' ? "You" : "Docstribe"}
+                              </div>
+                              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.55, padding: "4px 7px", background: m.role === 'physician' ? "#eff6ff" : "#f5f3ff", borderRadius: 2, border: `1px solid ${m.role === 'physician' ? "#93c5fd" : "#c4b5fd"}` }}>
+                                {m.text}
+                              </div>
+                            </div>
+                          ))}
+                          {chatLoading && (
+                            <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "4px 7px" }}>
+                              <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#7c3aed", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+                              <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed" }}>Thinking…</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {/* Input */}
+                      <div style={{ display: "flex", gap: 5 }}>
+                        <input
+                          value={chatInput}
+                          onChange={e => setChatInput(e.target.value)}
+                          onKeyDown={e => { if (e.key === 'Enter') sendChat(order.id, chatInput); }}
+                          placeholder="Ask about this order, alternatives, contraindications…"
+                          style={{ flex: 1, padding: "5px 8px", fontFamily: "Tahoma", fontSize: 9.5, border: "1px solid #c4b5fd", borderRadius: 2, color: "#222", background: "#fff" }}
+                        />
+                        <button onClick={() => sendChat(order.id, chatInput)} disabled={!chatInput.trim() || chatLoading} style={{ padding: "5px 10px", background: "#7c3aed", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Send</button>
+                        <button onClick={() => { startDictate(order.id); }} style={{ padding: "5px 9px", background: "#f5f3ff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>{dictating ? "●" : "🎤"}</button>
+                      </div>
+                      {dictating && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 4 }}>
+                          <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#cc0000", animation: "pulse 0.6s infinite", display: "inline-block" }} />
+                          <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#cc0000" }}>Listening…</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Group 2: Next best actions */}
+            {orders.filter(o => o.group === 'actions' || (!o.group && !['Labs','Lab','Imaging','Culture'].includes(o.category))).length > 0 && (
+              <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#065f46", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, marginTop: 12, marginBottom: 5 }}>
+                ⚡ Next best actions
+              </div>
+            )}
+            {orders.filter(o => o.group === 'actions' || (!o.group && !['Labs','Lab','Imaging','Culture'].includes(o.category))).map(order => {
+              const col = catColors[order.category] || catColors.default;
+              const isOrdered = ordered[order.id];
+              const isOpen = chatKey === order.id;
+              const log = chatLog[order.id] || [];
+              return (
+                <div key={order.id} style={{ border: `1px solid ${isOrdered ? "#6ee7b7" : col.border}`, borderRadius: 3, marginBottom: 7, overflow: "hidden", background: isOrdered ? "#f0fdf4" : "#fff" }}>
+                  <div style={{ padding: "6px 9px", display: "flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: col.text, background: col.bg, border: `1px solid ${col.border}`, padding: "1px 6px", borderRadius: 10, whiteSpace: "nowrap" }}>{order.category}</span>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, color: isOrdered ? "#065f46" : "#1a1a1a" }}>{order.title}</div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#64748b", lineHeight: 1.4 }}>{order.rationale}</div>
+                    </div>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7.5, background: "#f0fdf4", color: "#059669", border: "1px solid #86efac", padding: "1px 6px", borderRadius: 10, whiteSpace: "nowrap" }}>{order.impact}</span>
+                  </div>
+                  {!isOrdered ? (
+                    <div style={{ padding: "0 9px 7px 9px", display: "flex", gap: 6 }}>
+                      <button onClick={() => { setOrdered(prev => ({ ...prev, [order.id]: true })); onAddendum && onAddendum(order.noteText); }} style={{ padding: "5px 12px", background: "linear-gradient(180deg,#059669,#047857)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 700, cursor: "pointer", borderRadius: 2 }}>+ Add to plan</button>
+                      <button onClick={() => { setChatKey(isOpen ? null : order.id); setChatInput(''); }} style={{ padding: "5px 10px", background: isOpen ? "#ede9fe" : "#f5f3ff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 600, cursor: "pointer", borderRadius: 2 }}>💬 {isOpen ? "Close" : "Discuss"}</button>
+                    </div>
+                  ) : (
+                    <div style={{ padding: "0 9px 6px 9px" }}><span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#059669", fontWeight: 600 }}>✓ Added to plan</span></div>
+                  )}
+                  {isOpen && (
+                    <div style={{ borderTop: "1px solid #e9d5ff", background: "#faf5ff", padding: "8px 9px" }}>
+                      {log.length > 0 && <div style={{ marginBottom: 7, maxHeight: 100, overflowY: "auto" }}>{log.map((m, i) => (<div key={i} style={{ marginBottom: 5 }}><div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: m.role === 'physician' ? "#1e40af" : "#5b21b6", fontWeight: 700, marginBottom: 1 }}>{m.role === 'physician' ? "You" : "Docstribe"}</div><div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.55, padding: "4px 7px", background: m.role === 'physician' ? "#eff6ff" : "#f5f3ff", borderRadius: 2, border: `1px solid ${m.role === 'physician' ? "#93c5fd" : "#c4b5fd"}` }}>{m.text}</div></div>))}{chatLoading && <div style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#7c3aed", animation: "pulse 0.8s infinite", display: "inline-block" }} /><span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed" }}>Thinking…</span></div>}</div>}
+                      <div style={{ display: "flex", gap: 5 }}>
+                        <input value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { const ask = async () => { if (!chatInput.trim()) return; const log2 = chatLog[order.id] || []; setChatLog(prev => ({ ...prev, [order.id]: [...log2, { role: 'physician', text: chatInput }] })); setChatInput(''); setChatLoading(true); const ak = import.meta.env.VITE_OPENAI_API_KEY; if (ak) { try { const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${ak}` }, body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'system', content: `Clinical AI. Order: "${order.title}". Patient: Septic Shock, AKI II. 2-3 sentence answer.` }, ...log2.map(m => ({ role: m.role === 'physician' ? 'user' : 'assistant', content: m.text })), { role: 'user', content: chatInput }], temperature: 0.3, max_tokens: 150 }) }); const d = await r.json(); setChatLog(prev => ({ ...prev, [order.id]: [...(prev[order.id] || []), { role: 'docstribe', text: d.choices[0].message.content.trim() }] })); } catch { setChatLog(prev => ({ ...prev, [order.id]: [...(prev[order.id] || []), { role: 'docstribe', text: "Unable to respond." }] })); } } setChatLoading(false); }; ask(); }}} placeholder="Ask about this action…" style={{ flex: 1, padding: "5px 8px", fontFamily: "Tahoma", fontSize: 9.5, border: "1px solid #c4b5fd", borderRadius: 2, color: "#222", background: "#fff" }} />
+                        <button onClick={() => { setChatKey(null); }} style={{ padding: "5px 8px", background: "#fff", color: "#9ca3af", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>✕</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* ── Free text order input ── */}
+            <div style={{ marginTop: 10, borderTop: "1px solid #e2e8f0", paddingTop: 10 }}>
+              {/* Previously written free orders */}
+              {freeOrdered.length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  {freeOrdered.map((o, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "5px 8px", background: "#f0fdf4", border: "1px solid #6ee7b7", borderRadius: 3, marginBottom: 4 }}>
+                      <span style={{ color: "#059669", fontSize: 11, marginTop: 1 }}>✓</span>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#065f46", lineHeight: 1.5 }}>{o}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {freeTextMode ? (
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+                  <div style={{ padding: "5px 10px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#374151", fontWeight: 600 }}>Write your own order or clinical note</span>
+                    <button onClick={() => { setFreeTextMode(false); setFreeText(''); }} style={{ marginLeft: "auto", padding: "1px 7px", background: "transparent", border: "1px solid #e2e8f0", color: "#9ca3af", fontFamily: "Tahoma", fontSize: 8, cursor: "pointer", borderRadius: 2 }}>✕</button>
+                  </div>
+                  <div style={{ padding: "8px 10px", background: "#fff" }}>
+                    <textarea
+                      autoFocus
+                      value={freeText}
+                      onChange={e => setFreeText(e.target.value)}
+                      placeholder="e.g. Start IV fluids at 125 mL/hr · Check urine output every 2h · Neurology consult for altered mental status · Hold Metoprolol given hemodynamics…"
+                      style={{ width: "100%", height: 70, fontFamily: "Tahoma", fontSize: 9.5, padding: "6px 8px", border: "1px solid #e2e8f0", resize: "vertical", boxSizing: "border-box", color: "#222", lineHeight: 1.6 }}
+                    />
+                    <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                      <button
+                        onClick={() => {
+                          if (freeText.trim()) {
+                            setFreeOrdered(prev => [...prev, freeText.trim()]);
+                            onAddendum && onAddendum(freeText.trim());
+                            setFreeText('');
+                            setFreeTextMode(false);
+                          }
+                        }}
+                        disabled={freeText.trim().length < 4}
+                        style={{
+                          padding: "6px 14px",
+                          background: freeText.trim().length >= 4 ? "linear-gradient(180deg,#059669,#047857)" : "#e5e7eb",
+                          color: freeText.trim().length >= 4 ? "#fff" : "#9ca3af",
+                          border: "none", fontFamily: "Tahoma", fontSize: 10, fontWeight: 600,
+                          cursor: freeText.trim().length >= 4 ? "pointer" : "default", borderRadius: 2,
+                        }}
+                      >Add to plan</button>
+                      <button onClick={() => { setFreeTextMode(false); setFreeText(''); }} style={{ padding: "6px 10px", background: "#fff", color: "#6b7280", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer", borderRadius: 2 }}>Cancel</button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setFreeTextMode(true)}
+                  style={{
+                    width: "100%", padding: "7px 0",
+                    background: "#fff", color: "#374151",
+                    border: "1px dashed #d1d5db", fontFamily: "Tahoma", fontSize: 9.5,
+                    cursor: "pointer", borderRadius: 3,
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                  }}
+                >
+                  ✏ Write your own order or clinical note
+                </button>
+              )}
+            </div>
+
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const FALLBACK_ORDERS = [
+  // Investigations for suspects
+  { id: "1", group: "investigations", category: "Imaging", title: "Repeat CXR + Sputum culture", rationale: "Bibasilar infiltrates on CT — confirm or rule out CAP as co-source", impact: "Confirms/excludes J18.9", noteText: "Plan: Repeat chest X-ray and sputum culture to evaluate bibasilar infiltrates for community-acquired pneumonia as possible dual sepsis source." },
+  { id: "2", group: "investigations", category: "Lab",     title: "Vancomycin trough + renal panel", rationale: "Supratherapeutic trough 22.4 µg/mL with AKI — nephrotoxicity risk", impact: "Guides Vanco dosing, AKI monitoring", noteText: "Plan: Vancomycin trough level and BMP to assess nephrotoxicity risk given supratherapeutic levels in setting of AKI Stage II." },
+  // Next best actions
+  { id: "3", group: "actions", category: "Medication",  title: "De-escalate antibiotics to Meropenem", rationale: "ESBL+ E. coli — Pip/Tazo resistant, Meropenem sensitive per culture", impact: "Antimicrobial stewardship", noteText: "Plan: Antibiotic de-escalation from Pip/Tazo to Meropenem per urine culture sensitivities (ESBL+ E. coli). Discontinue Vancomycin if blood cultures remain negative." },
+  { id: "4", group: "actions", category: "Monitoring",  title: "Vasopressor wean protocol", rationale: "MAP ≥65 sustained — Sepsis Surviving Campaign recommends gradual wean when haemodynamically stable", impact: "Guides ICU step-down", noteText: "Plan: Norepinephrine wean per vasopressor protocol — reduce by 0.02 mcg/kg/min q2h if MAP ≥65 sustained. Target vasopressor-free within 24h if stable." },
+];
+
+// ─── All CDI Suggestions Panel — batch-generates all at once, physician applies addenda ─
+function AllCDISuggestionsPanel({ cards, addendumState, processingKeys = {}, onApplyAddendum }) {
+  const [loading,      setLoading]    = useState(true);
+  const [noteTexts,    setNoteTexts]  = useState({});
+  const [currentIdx,   setCurrentIdx] = useState(0);    // one at a time
+  const [modifying,    setModifying]  = useState(false); // expand edit area
+  const [reformatting, setReformatting] = useState(false);
+  const debounceRef = useRef(null);
+
+  // Only show unanswered cards — answered cards are done
+  const pendingCards = cards.filter(c => !addendumState[c.key]);
+
+  // Current card is always the FIRST pending one (reset idx when needed)
+  const currentCard = pendingCards[0] ?? null;
+
+  // Absolute position in the original cards array — always 1, 2, or 3
+  const currentPosition = currentCard ? cards.findIndex(c => c.key === currentCard.key) + 1 : cards.length;
+  const answeredCount   = cards.filter(c => addendumState[c.key]).length;
+
+  useEffect(() => { batchGenerate(); }, []);
+
+  const batchGenerate = async () => {
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    let result = {};
+    if (apiKey) {
+      try {
+        const summaries = cards.map(c => `Key: ${c.key}\nSignal: ${c.evidence}\nContext: ${c.gap}`).join('\n\n');
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are Docstribe. Patient: ${PATIENT_CONTEXT}\n\nFor each CDI item, generate a concise A&P documentation sentence (1-2 sentences, include ICD-10 code, no bullets). Return ONLY JSON: {"suggestions":[{"key":"q1","text":"..."},{"key":"q2","text":"..."},{"key":"q3","text":"..."}]}` },
+              { role: 'user', content: summaries },
+            ],
+            temperature: 0.15, max_tokens: 350,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const data = await res.json();
+        const parsed = JSON.parse(data.choices[0].message.content);
+        (parsed.suggestions || []).forEach(s => { result[s.key] = s.text; });
+      } catch {}
+    }
+    cards.forEach(c => {
+      if (!result[c.key] || c.key === 'q1') result[c.key] = c.noteLines[0];
+    });
+    setNoteTexts(result);
+    setLoading(false);
+  };
+
+  // When physician types in Modify — debounce update to note (no button click needed)
+  const handleModifyChange = (key, val) => {
+    setNoteTexts(prev => ({ ...prev, [key]: val }));
+    // Note updates when physician commits (Yes/Done) — not while typing
+  };
+
+  const handleYes = async (card) => {
+    const text = noteTexts[card.key] || card.noteLines[0];
+    setModifying(false);
+    await onApplyAddendum(card.key, text);
+    // pendingCards[0] automatically advances because addendumState updates in parent
+  };
+
+  const handleModifyDone = async (card) => {
+    const text = noteTexts[card.key] || card.noteLines[0];
+    await onApplyAddendum(card.key, text);
+    setModifying(false);
+  };
+
+  // If loading — show skeleton for current card only
+  if (loading) return (
+    <div>
+      <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#888", marginBottom: 8 }}>Preparing documentation…</div>
+      <div style={{ border: "1px solid #e5e7eb", borderRadius: 4, padding: "14px 14px", background: "#fff" }}>
+        <div style={{ height: 10, background: "#f1f5f9", borderRadius: 2, marginBottom: 8, width: "70%" }} />
+        <div style={{ height: 48, background: "#f8fafc", borderRadius: 2, marginBottom: 10 }} />
+        <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ flex: 1, height: 36, background: "#f1f5f9", borderRadius: 3 }} />
+          <div style={{ width: 80, height: 36, background: "#f1f5f9", borderRadius: 3 }} />
+        </div>
+      </div>
+    </div>
+  );
+
+  // All answered
+  if (!currentCard) return null;
+
+  const isProcessing = processingKeys[currentCard.key];
+  const noteText = noteTexts[currentCard.key] || currentCard.noteLines[0];
+
+  return (
+    <div>
+      {/* Progress — simple, not obtrusive */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#94a3b8" }}>
+          {currentPosition} of {cards.length}
+        </span>
+        <div style={{ display: "flex", gap: 4 }}>
+          {cards.map((c, i) => {
+            const done = !!addendumState[c.key];
+            const isCurrent = c.key === currentCard.key;
+            return (
+              <div key={c.key} style={{
+                width: isCurrent ? 20 : 8, height: 4, borderRadius: 2,
+                background: done ? "#059669" : isCurrent ? "#5b21b6" : "#e2e8f0",
+                transition: "all 0.2s",
+              }} />
+            );
+          })}
+        </div>
+      </div>
+
+      {/* The single card */}
+      <div style={{ border: "1px solid #e2e8f0", borderRadius: 4, background: "#fff", overflow: "hidden" }}>
+
+        {/* Signal — what triggered this */}
+        <div style={{ padding: "8px 12px", background: "#f8fafc", borderBottom: "1px solid #f1f5f9" }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#7c3aed", fontWeight: 700 }}>
+            📡 {currentCard.evidence}
+          </div>
+        </div>
+
+        <div style={{ padding: "12px 14px" }}>
+          {/* The question — one sentence, plain language */}
+          <div style={{ fontFamily: "Tahoma", fontSize: 10.5, color: "#1a1a1a", lineHeight: 1.6, marginBottom: 12 }}>
+            {currentCard.gap}
+          </div>
+
+          {/* LLM processing state */}
+          {isProcessing && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0" }}>
+              <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+              <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#5b21b6" }}>Reading your response…</span>
+            </div>
+          )}
+
+          {!isProcessing && (
+            <>
+              {/* The statement — what goes in the note */}
+              {!modifying ? (
+                <div style={{
+                  padding: "10px 12px", background: "#f5f3ff",
+                  border: "1px solid #c4b5fd", borderRadius: 3,
+                  fontFamily: "Tahoma", fontSize: 10, color: "#1e1b4b",
+                  lineHeight: 1.7, marginBottom: 14,
+                }}>
+                  {noteText}
+                </div>
+              ) : (
+                /* Modify — editable, auto-updates note as physician types */
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#5b21b6", marginBottom: 4 }}>
+                    Edit and the note updates as you type:
+                  </div>
+                  <textarea
+                    autoFocus
+                    value={noteText}
+                    onChange={e => handleModifyChange(currentCard.key, e.target.value)}
+                    style={{
+                      width: "100%", height: 80, fontFamily: "Tahoma", fontSize: 10,
+                      padding: "8px 10px", border: "1px solid #a78bfa",
+                      background: "#faf5ff", resize: "vertical", boxSizing: "border-box",
+                      color: "#1e1b4b", lineHeight: 1.7, borderRadius: 3,
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Actions — Yes / Modify only */}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={() => modifying ? handleModifyDone(currentCard) : handleYes(currentCard)}
+                  style={{
+                    flex: 1, padding: "10px 0",
+                    background: "linear-gradient(180deg,#059669,#047857)",
+                    color: "#fff", border: "none", fontFamily: "Tahoma",
+                    fontSize: 11, fontWeight: 700, cursor: "pointer", borderRadius: 3,
+                  }}
+                >
+                  {modifying ? "Done" : "Yes, add to note"}
+                </button>
+
+                {!modifying && (
+                  <button
+                    onClick={() => setModifying(true)}
+                    style={{
+                      padding: "10px 16px", background: "#fff", color: "#374151",
+                      border: "1px solid #e2e8f0", fontFamily: "Tahoma",
+                      fontSize: 11, cursor: "pointer", borderRadius: 3,
+                    }}
+                  >
+                    Modify
+                  </button>
+                )}
+
+                {!modifying && (
+                  <button
+                    onClick={() => onApplyAddendum(currentCard.key, 'not applicable')}
+                    style={{
+                      padding: "10px 12px", background: "#fff", color: "#9ca3af",
+                      border: "1px solid #f1f5f9", fontFamily: "Tahoma",
+                      fontSize: 11, cursor: "pointer", borderRadius: 3,
+                    }}
+                  >
+                    No
+                  </button>
+                )}
+
+                {modifying && (
+                  <button
+                    onClick={() => setModifying(false)}
+                    style={{
+                      padding: "10px 12px", background: "#fff", color: "#9ca3af",
+                      border: "1px solid #e2e8f0", fontFamily: "Tahoma",
+                      fontSize: 11, cursor: "pointer", borderRadius: 3,
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ─── STEP 3: Convert to Inpatient ────────────────────────────────────────────
-function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
+function ConvertToIPContent({ globalAnswers, setGlobalAnswers, ipConverted, setIpConverted, cdiAdjudications = {}, setCdiAdjudications }) {
   const [answers, setAnswers] = useState(globalAnswers || {});
-  const [converted, setConverted] = useState(false);
+  // converted lives at App level — survives sidebar navigation and component remounts
+  const converted    = ipConverted    ?? false;
+  const setConverted = setIpConverted ?? (() => {});
   const [attestSigned, setAttestSigned] = useState(false);
   const [criteriaTab, setCriteriaTab] = useState('tm');
-  const [showCriteria, setShowCriteria] = useState(true);   // open by default — payer auto-selects criteria
+  const [showCriteria, setShowCriteria] = useState(true);
+  const [criteriaDocState, setCriteriaDocState] = useState({});
+  const [openCriteriaKey, setOpenCriteriaKey] = useState(null);
+  const [criteriaCustomText, setCriteriaCustomText] = useState('');
+  // addendumState: { q1, q2, q3 } each null | { text, status: 'pending'|'approved' }
+  const [addendumState, setAddendumState] = useState({ q1: null, q2: null, q3: null });
+  const [processingKeys, setProcessingKeys] = useState({}); // { q1: true } while LLM is reading
+  const [comprehensiveNote, setComprehensiveNote] = useState(null); // AI-generated full A&P
+  const [noteGenerating, setNoteGenerating] = useState(false);
+  const [orderPlanNotes, setOrderPlanNotes] = useState([]);
+
+  // Real DRG from grouper API
+  const [realDRG,      setRealDRG]      = useState(null);
+  const [potentialDRG, setPotentialDRG] = useState(null);
+  const [drgLoading,   setDrgLoading]   = useState(false);
+  // Physician can override the principal diagnosis to see DRG shift
+  const [principalOverride, setPrincipalOverride] = useState(null);
+
+  const PRINCIPAL_OPTIONS = [
+    { code: 'R65.21', label: 'Septic Shock',   sub: 'MDC-18 · vasopressor-dependent', color: '#7f1d1d', bg: '#fef2f2' },
+    { code: 'R65.20', label: 'Severe Sepsis',  sub: 'MDC-18 · organ dysfunction',      color: '#92400e', bg: '#fff7ed' },
+    { code: 'N17.9',  label: 'AKI Stage II',   sub: 'MDC-11 · renal failure cluster',  color: '#0e7490', bg: '#ecfeff' },
+    { code: 'A41.9',  label: 'Sepsis NOS',     sub: 'MDC-18 · unspecified',            color: '#6b7280', bg: '#f8fafc' },
+  ];
+
+  // AI-generated ICD table when principal is overridden
+  const [aiICDOverride, setAiICDOverride] = useState(null);
+  const [icdGenerating, setIcdGenerating] = useState(false);
+
+  // Suspected codes for Status Determination — extracted from physician note after conversion
+  const [sdSuspectedCodes, setSdSuspectedCodes] = useState([]);
+  const [sdSuspectedDRG,   setSdSuspectedDRG]   = useState(null);
+  const [sdSuspectLoading, setSdSuspectLoading] = useState(false);
+
+  // When principal changes — run through AI, then call DRG API with AI-derived codes
+  useEffect(() => {
+    if (!principalOverride) {
+      setAiICDOverride(null);
+      setDrgLoading(true);
+      callDRGAPI(answers, null, cdiAdjudications).then(r => { setRealDRG(apiToDRGDisplay(r)); setDrgLoading(false); });
+      return;
+    }
+    generateICDsForPrincipal(principalOverride);
+  }, [answers, principalOverride, JSON.stringify(cdiAdjudications)]);
+
+  const generateICDsForPrincipal = async (principal) => {
+    setIcdGenerating(true);
+    setDrgLoading(true);
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    const openaiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    const opt = PRINCIPAL_OPTIONS.find(o => o.code === principal);
+
+    // Step 1 — ground in clinical coding guidelines
+    let groundedContext = '';
+    if (geminiKey) {
+      try {
+        const gr = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text:
+                `ICD-10 coding guidance: patient presenting with ${opt?.label} (${principal}) as principal diagnosis. Also has septic shock, AKI Stage II, metabolic encephalopathy, T2DM, CKD3. What is the correct ICD-10 code sequencing for MS-DRG grouping? Include CC/MCC classifications.`
+              }] }],
+              tools: [{ google_search: {} }],
+            })
+          }
+        );
+        const gd = await gr.json();
+        groundedContext = gd.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } catch {}
+    }
+
+    // Step 2 — OpenAI structures the code list
+    let newCodes = null;
+    if (openaiKey) {
+      try {
+        const or = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${openaiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are an ICD-10 coding specialist. Return ONLY valid JSON:\n{"codes":[{"code":"N17.9","desc":"Acute Kidney Injury Stage II","type":"Principal","ccMcc":"CC","source":"Principal diagnosis","documented":true},...]}\n\nPatient: ${PATIENT_CONTEXT.split('\n').slice(0,5).join(' ')}\n\nClinical coding reference:\n${groundedContext || 'Use standard ICD-10-CM MS-DRG guidelines.'}` },
+              { role: 'user', content: `Principal diagnosis is ${principal} (${opt?.label}). Generate the complete, correctly-sequenced ICD-10 code list for this patient. Mark the principal as type "Principal", others as "Secondary". Include CC/MCC classification for each.` },
+            ],
+            temperature: 0.1, max_tokens: 500,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const od = await or.json();
+        newCodes = JSON.parse(od.choices[0].message.content).codes;
+        setAiICDOverride(newCodes);
+      } catch {
+        setAiICDOverride(null);
+      }
+    }
+
+    // Step 3 — call DRG API with AI-derived principal + secondaries
+    if (newCodes) {
+      const aiPrincipal = newCodes.find(c => c.type === 'Principal')?.code || principal;
+      const aiSecondary = newCodes.filter(c => c.type !== 'Principal').map(c => c.code);
+      try {
+        const drgRes = await fetch(DRG_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            principal_diagnosis: stripDot(aiPrincipal),
+            secondary_diagnoses: aiSecondary.map(c => ({ code: stripDot(c), poa: 'Y' })),
+            procedures: [], age_years: 68, sex: 'M', discharge_status: '01',
+          }),
+        });
+        if (drgRes.ok) setRealDRG(apiToDRGDisplay(await drgRes.json()));
+      } catch { callDRGAPI(answers, principal, cdiAdjudications).then(r => setRealDRG(apiToDRGDisplay(r))); }
+    } else {
+      callDRGAPI(answers, principal, cdiAdjudications).then(r => setRealDRG(apiToDRGDisplay(r)));
+    }
+
+    setIcdGenerating(false);
+    setDrgLoading(false);
+  };
+
+  // One-time call with ALL codes to compute the potential/ceiling DRG
+  useEffect(() => {
+    callDRGAPI({ q1: 'R65.21 confirmed', q2: 'N17.9 confirmed', q3: 'G93.41 confirmed', q5: 'E87.2 confirmed' })
+      .then(r => setPotentialDRG(apiToDRGDisplay(r)));
+  }, []);
+
+  // When physician converts to inpatient — extract suspected codes from their note
+  useEffect(() => {
+    if (!converted) return;
+    extractSDSuspectedCodes();
+  }, [converted]);
+
+  const extractSDSuspectedCodes = async () => {
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    setSdSuspectLoading(true);
+
+    // Build note context from what's currently written
+    const noteLines = [
+      "Physician note: Fever + hypotension, vasopressor initiated, UTI possible source.",
+      "CT chest: bibasilar infiltrates noted.",
+      "Vancomycin started — supratherapeutic risk given AKI.",
+      "GCS 13 — altered mental status documented.",
+      ...['q1', 'q2', 'q3']
+        .map((key) => ({ key, text: addendumState[key]?.text || cdiAdjudications[key]?.text }))
+        .filter((entry) => entry.text)
+        .map((entry) => `Physician note (${entry.key}): ${entry.text}`),
+    ].join(' ');
+
+    // Codes NOT yet confirmed by physician (still in original/clarified state)
+    const unconfirmedLabels = [
+      !q1Yes && 'Septic Shock (R65.21) — signals present but not yet formally confirmed',
+      !q2Yes && 'AKI Stage II (N17.9) — creatinine 2.8 from 1.4 but not yet staged',
+      !q3Yes && 'Metabolic Encephalopathy (G93.41) — GCS 13 documented but not named',
+    ].filter(Boolean).join('; ');
+
+    const sdFallback = [
+      !q1Yes && { code: "R6521", desc: "Septic Shock",                ccMcc: "MCC", evidence: "Lactate 4.2 · vasopressor initiated · qSOFA 3/3",        suspicion: "possible", confirmOrder: "Confirm Sepsis-3 criteria and document formally" },
+      !q2Yes && { code: "N179",  desc: "Acute Kidney Injury Stage II", ccMcc: "CC",  evidence: "Cr 2.8 from 1.4 · KDIGO Stage II threshold met",         suspicion: "possible", confirmOrder: "Stage AKI explicitly in A&P" },
+      !q3Yes && { code: "G9341", desc: "Metabolic Encephalopathy",     ccMcc: "MCC", evidence: "GCS 13 · CT head negative · no sedation on MAR",         suspicion: "possible", confirmOrder: "Name as Metabolic Encephalopathy in A&P" },
+      { code: "J189",  desc: "Community-acquired Pneumonia",           ccMcc: "MCC", evidence: "Bibasilar infiltrates on CT · fever · productive cough", suspicion: "possible", confirmOrder: "Sputum culture · repeat CXR · confirm if dual source" },
+    ].filter(Boolean);
+
+    if (!apiKey) {
+      setSdSuspectedCodes(sdFallback);
+      // Calculate if-confirmed DRG
+      const { principal, secondary } = answersToICDs(answers, cdiAdjudications);
+      const suspectCodes = sdFallback.map(s => s.code);
+      try {
+        const r = await fetch(DRG_API_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ principal_diagnosis: stripDot(principal), secondary_diagnoses: [...secondary, ...suspectCodes].map(c => ({ code: stripDot(c), poa: 'Y' })), procedures: [], age_years: 68, sex: 'M', discharge_status: '01' }),
+        });
+        if (r.ok) setSdSuspectedDRG(apiToDRGDisplay(await r.json()));
+      } catch {}
+      setSdSuspectLoading(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: 'gpt-4o',
+          messages: [
+            { role: 'system', content: `You are a clinical coding specialist. Identify SUSPECTED (not yet formally documented) diagnoses from the physician's note and chart findings.
+
+Patient context: ${PATIENT_CONTEXT}
+Physician note context: ${noteLines}
+Not yet confirmed: ${unconfirmedLabels || 'All major diagnoses confirmed.'}
+
+Return ONLY JSON:
+{"suspected":[
+  {"code":"R6521","desc":"Septic Shock","ccMcc":"MCC","evidence":"specific chart evidence","suspicion":"possible","confirmOrder":"order to confirm"},
+  ...
+]}
+Max 4 items. Only clinically justified suspicions. Dot-free ICD codes.` },
+            { role: 'user', content: 'Extract suspected diagnoses.' },
+          ],
+          temperature: 0.15, max_tokens: 400,
+          response_format: { type: "json_object" },
+        }),
+      });
+      const data = await res.json();
+      const suspects = JSON.parse(data.choices[0].message.content).suspected || sdFallback;
+      setSdSuspectedCodes(suspects);
+
+      // If-confirmed DRG
+      const { principal, secondary } = answersToICDs(answers, cdiAdjudications);
+      const suspectCodes = suspects.map(s => s.code);
+      try {
+        const r = await fetch(DRG_API_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ principal_diagnosis: stripDot(principal), secondary_diagnoses: [...secondary, ...suspectCodes].filter(Boolean).map(c => ({ code: stripDot(c), poa: 'Y' })), procedures: [], age_years: 68, sex: 'M', discharge_status: '01' }),
+        });
+        if (r.ok) setSdSuspectedDRG(apiToDRGDisplay(await r.json()));
+      } catch {}
+    } catch { setSdSuspectedCodes(sdFallback); }
+    setSdSuspectLoading(false);
+  };
+
+  // Helper — use real API result, fall back to static deriveDRG
+  const currentDRG = (ans) => realDRG || (() => {
+    const d = deriveDRG(ans, cdiAdjudications);
+    return { drg: d.drg, label: d.label, wt: d.wt, color: d.color, bg: d.bg, border: d.border };
+  })();
+
+  // LLM reads the full note + physician response and determines intent + correct documentation
+  const applyAddendum = async (key, text) => {
+    // Always clear aiICDOverride so the table reflects actual physician decisions, not a cached AI run
+    setAiICDOverride(null);
+
+    if (!text || text === 'not applicable') {
+      const adjudication = buildFallbackAdjudication(key, text || 'not applicable');
+      setAddendumState(prev => ({ ...prev, [key]: { text: adjudication.text, status: adjudication.status, icdStatus: adjudication.icdStatus } }));
+      setCdiAdjudications && setCdiAdjudications(prev => ({ ...prev, [key]: adjudication }));
+      recordAnswer(key, buildStoredAnswer(adjudication));
+      return;
+    }
+
+    // Show per-card loading while LLM processes
+    setProcessingKeys(prev => ({ ...prev, [key]: true }));
+
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    const adjudication = await adjudicateCdiInput({ apiKey, key, text });
+    const storedAnswer = buildStoredAnswer(adjudication);
+    recordAnswer(key, storedAnswer);
+    setCdiAdjudications && setCdiAdjudications(prev => ({ ...prev, [key]: adjudication }));
+
+    const newAddendumState = {
+      ...addendumState,
+      [key]: { text: adjudication.text, status: adjudication.status, icdStatus: adjudication.icdStatus },
+    };
+    setAddendumState(newAddendumState);
+    setProcessingKeys(prev => ({ ...prev, [key]: false }));
+
+    // Trigger AI ICD table + DRG recalc from physician's actual words
+    const updatedAnswers = { ...answers, [key]: storedAnswer };
+    const updatedAdjudications = { ...cdiAdjudications, [key]: adjudication };
+    refreshICDAndDRG(updatedAnswers, updatedAdjudications);
+
+    // Regenerate comprehensive note from all responses
+    generateComprehensiveNote(newAddendumState, updatedAnswers);
+  };
+  const approveAddendum = (key, overrideText) => applyAddendum(key, overrideText || addendumState[key]?.text);
+
+  const appendOrderPlanNote = (text) => {
+    const normalized = answerText(text).trim();
+    if (!normalized) return;
+    setOrderPlanNotes((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+  };
+
+  // After all CDI responses are in — generate comprehensive A&P using OpenAI
+  const generateComprehensiveNote = async (latestAddendumState, latestAnswers) => {
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (!apiKey) return;
+
+    setNoteGenerating(true);
+
+    // Build a summary of each CDI item's physician response
+    const responsesSummary = [
+      { key: 'q1', label: 'Sepsis / Septic Shock', original: 'Fever + hypotension, unclear source, vasopressor initiated' },
+      { key: 'q2', label: 'Renal Function',        original: 'Elevated creatinine Cr 2.8, likely prerenal' },
+      { key: 'q3', label: 'Mental Status',          original: 'Altered mental status, GCS 13, CT head ordered' },
+    ].map(item => {
+      const ad = latestAddendumState[item.key];
+      const status = ad?.status || 'original';
+      return `${item.label}: [${status.toUpperCase()}] ${ad?.text || item.original}`;
+    }).join('\n');
+
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: 'gpt-4o',
+          messages: [
+            {
+              role: 'system',
+              content: `You are writing a concise inpatient A&P note. Clinical shorthand, not paragraphs.
+
+Patient: ${PATIENT_CONTEXT.split('\n').slice(0,4).join(' ')}
+
+Rules:
+- CONFIRMED diagnosis: "1. SEPTIC SHOCK (R65.21) — vasopressor-dependent. Norepi 0.08 → MAP goal ≥65. SEP-1 complete."
+- CLARIFIED/UNCERTAIN: "2. ? AKI Stage II — Cr 2.8 from 1.4, monitoring. Not yet formally staged."
+- DECLINED: keep as symptom ("3. Elevated Cr — likely prerenal, monitoring.")
+- Comorbidities: 1 line each, no explanation
+- MAX 1 line per plan bullet. Use → for plans.
+- Aim for how a busy attending actually writes, not a medical student.
+- No headers, no paragraphs, no "The patient presents with..."`,
+            },
+            {
+              role: 'user',
+              content: `Physician CDI responses:\n${responsesSummary}\n\nWrite the A&P. Be brief.`,
+            },
+          ],
+          temperature: 0.15,
+          max_tokens: 300,
+        }),
+      });
+      const data = await res.json();
+      setComprehensiveNote(data.choices[0].message.content.trim());
+    } catch {
+      setComprehensiveNote(null);
+    }
+    setNoteGenerating(false);
+  };
+
+  // AI reads ALL CDI responses as clinical signals → structures ICD-10 table with confirmed/suspected/declined
+  const refreshICDAndDRG = async (currentAnswers, currentAdjudications = cdiAdjudications) => {
+    const openaiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+
+    // Build each CDI response with its context — not just concatenated text
+    const cdiResponseMap = {
+      q1: { context: QUERY_CONFIG.q1.context, response: answerText(currentAnswers.q1) },
+      q2: { context: QUERY_CONFIG.q2.context, response: answerText(currentAnswers.q2) },
+      q3: { context: QUERY_CONFIG.q3.context, response: answerText(currentAnswers.q3) },
+      q4: { context: QUERY_CONFIG.q4.context, response: answerText(currentAnswers.q4) },
+      q5: { context: QUERY_CONFIG.q5.context, response: answerText(currentAnswers.q5) },
+    };
+
+    const answeredEntries = Object.entries(cdiResponseMap)
+      .filter(([, value]) => value.response && !value.response.startsWith('DECLINED'));
+    const answeredResponses = answeredEntries
+      .map(([key, value]) => `${key.toUpperCase()}: [${value.context}] → Physician said: "${value.response}"`)
+      .join('\n');
+
+    if (!answeredResponses || (!openaiKey && !geminiKey)) return;
+
+    setIcdGenerating(true);
+    setDrgLoading(true);
+
+    // Step 1 — OpenAI structures the physician's language into explicit clinical signals
+    let structuredSignals = answeredEntries.map(([key, value]) => {
+      const adjudication = currentAdjudications[key];
+      return {
+        key,
+        context: value.context,
+        response: value.response,
+        intent: adjudication?.intent || getClinicalSignalStatus(value.response, QUERY_CODE_MAP[key] || []),
+        expectedCodes: QUERY_CODE_MAP[key] || [],
+        evidence: adjudication?.text || stripAnswerPrefix(value.response),
+        downstreamCodes: (adjudication?.codes || []).map((code) => ({ code: code.code, status: code.status })),
+      };
+    });
+
+    if (openaiKey) {
+      try {
+        const signalRes = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${openaiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are a clinical signal extraction engine for ICD-10 coding.
+
+Read each CDI response and return structured clinical signals before any coding is attempted.
+
+Rules:
+- If a response starts with "CLARIFICATION", intent MUST be "suspected".
+- If a response starts with "DECLINED", intent MUST be "declined".
+- Keep the physician wording grounded. Do not invent new diagnoses.
+- expectedCodes are hints from the CDI query, not automatic confirmations.
+
+Return ONLY JSON:
+{"signals":[
+  {"key":"q1","intent":"confirmed|suspected|declined","diagnosis":"Septic Shock","expectedCodes":["R65.21"],"evidence":"short evidence summary","response":"original physician response"}
+]}` },
+              { role: 'user', content: `CDI responses to structure:\n${answeredResponses}` },
+            ],
+            temperature: 0.05,
+            max_tokens: 500,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const signalData = await signalRes.json();
+        const parsedSignals = JSON.parse(signalData.choices[0].message.content).signals;
+        if (Array.isArray(parsedSignals) && parsedSignals.length > 0) {
+          structuredSignals = parsedSignals.map((signal) => ({
+            ...signal,
+            intent: currentAdjudications[signal.key]?.intent
+              || (signal.intent ? resolveIntentToken(signal.intent) : null)
+              || getClinicalSignalStatus(signal.response || cdiResponseMap[signal.key]?.response || '', signal.expectedCodes || QUERY_CODE_MAP[signal.key] || []),
+            expectedCodes: signal.expectedCodes || QUERY_CODE_MAP[signal.key] || [],
+            response: signal.response || cdiResponseMap[signal.key]?.response || '',
+            evidence: signal.evidence || currentAdjudications[signal.key]?.text || stripAnswerPrefix(signal.response || cdiResponseMap[signal.key]?.response || ''),
+            downstreamCodes: currentAdjudications[signal.key]?.codes?.map((code) => ({ code: code.code, status: code.status })) || [],
+          }));
+        }
+      } catch {}
+    }
+
+    const signalSummary = structuredSignals
+      .map((signal) => `${signal.key.toUpperCase()}: intent=${signal.intent}; expected=${(signal.expectedCodes || []).join(', ') || 'none'}; evidence=${signal.evidence || stripAnswerPrefix(signal.response)}`)
+      .join('\n');
+
+    // Step 2 — Gemini grounds the structured signals in coding guidance
+    let groundedContext = '';
+    if (geminiKey) {
+      try {
+        const gr = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text:
+                `ICD-10-CM coding guidance: ground these structured CDI signals into correct coding logic. Distinguish confirmed diagnoses from suspected/possible diagnoses and exclude declined items from confirmed coding.\n\nSignals:\n${signalSummary}\n\nPatient: ${PATIENT_CONTEXT.split('\n').slice(0,4).join(' ')}`
+              }] }],
+              tools: [{ google_search: {} }],
+            })
+          }
+        );
+        const gd = await gr.json();
+        groundedContext = gd.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } catch {}
+    }
+
+    // Step 3 — OpenAI maps structured signals + grounded guidance into the ICD table
+    let newCodes = null;
+    if (openaiKey) {
+      try {
+        const or = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${openaiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are an ICD-10 coding specialist working inside an EHR.
+
+Analyze the physician's CDI responses and extract the ICD-10 codes based on the CLINICAL SIGNALS in their language.
+
+Rules:
+- Use the structured signal intents as the primary source of truth.
+- If a response starts with "CLARIFICATION", icdStatus MUST be "suspected" even if the sentence mentions an ICD-10 code.
+- If a response starts with "DECLINED", icdStatus MUST be "declined".
+- icdStatus "confirmed": physician used confirming language — "confirmed", "yes", "consistent with", "meets criteria", "stage II", "stage 2", "positive", "we have", "documenting"
+- icdStatus "suspected": physician used uncertain language — "possible", "suspected", "consider", "might be", "monitoring", "not yet confirmed", "rule out", "could be"
+- icdStatus "declined": physician declined — "not applicable", "chronic only", "not acute", "disagree", "no", "does not meet", starts with CLARIFICATION/DECLINED
+
+IMPORTANT:
+- CDI responses are NOT always about specific codes — read the CLINICAL CONTENT
+- If physician says "possible pneumonia from infiltrates" → add J18.9 as suspected even if not in CDI list
+- If physician says "AKI is actually chronic" → N17.9 declined, enrich N18.3 (CKD) as confirmed
+- Extract what clinical reality the physician is describing, then map to codes
+- Always include comorbidities E11.65, N18.3, I25.10 as confirmed (from H&P)
+
+Patient: ${PATIENT_CONTEXT.split('\n').slice(0,4).join(' ')}
+Coding guidance: ${groundedContext || 'Use ICD-10-CM MS-DRG coding rules.'}
+
+Return ONLY JSON:
+{"codes":[
+  {"code":"R65.21","desc":"Septic Shock","ccMcc":"MCC","icdStatus":"confirmed","evidence":"physician confirmed vasopressor-dependent hypotension","source":"CDI Q1"},
+  {"code":"N17.9","desc":"AKI Stage II","ccMcc":"CC","icdStatus":"suspected","evidence":"physician said possible, monitoring","source":"CDI Q2"},
+  {"code":"E11.65","desc":"T2DM with hyperglycemia","ccMcc":"CC","icdStatus":"confirmed","evidence":"H&P comorbidity","source":"H&P"}
+]}` },
+              { role: 'user', content: `Structured CDI signals:\n${JSON.stringify(structuredSignals, null, 2)}\n\nRaw CDI responses:\n${answeredResponses}` },
+            ],
+            temperature: 0.05, max_tokens: 600,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const od = await or.json();
+        const parsed = JSON.parse(od.choices[0].message.content);
+        newCodes = coerceAiIcdStatuses(parsed.codes || [], cdiResponseMap, currentAdjudications);
+        // Only store codes that aren't declined (declined = excluded from table)
+        setAiICDOverride(newCodes ? newCodes.filter(c => c.icdStatus !== 'declined') : null);
+      } catch {
+        setAiICDOverride(null);
+      }
+    }
+
+    // Step 3 — DRG API uses only CONFIRMED codes (suspected not yet documented)
+    if (newCodes && newCodes.length > 0) {
+      const confirmedOnly = newCodes.filter(c => c.icdStatus === 'confirmed');
+      // Find principal from confirmed codes (highest severity MCC first, then CC)
+      const principalCode = confirmedOnly.find(c => c.ccMcc === 'MCC')?.code
+        || confirmedOnly.find(c => c.ccMcc === 'CC')?.code
+        || confirmedOnly[0]?.code;
+      const secondaryCodes = confirmedOnly.filter(c => c.code !== principalCode).map(c => c.code);
+      if (principalCode) {
+        try {
+          const drgRes = await fetch(DRG_API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              principal_diagnosis: stripDot(principalCode),
+              secondary_diagnoses: secondaryCodes.map(c => ({ code: stripDot(c), poa: 'Y' })),
+              procedures: [], age_years: 68, sex: 'M', discharge_status: '01',
+            }),
+          });
+          if (drgRes.ok) setRealDRG(apiToDRGDisplay(await drgRes.json()));
+          else callDRGAPI(currentAnswers, null, currentAdjudications).then(r => setRealDRG(apiToDRGDisplay(r)));
+        } catch { callDRGAPI(currentAnswers, null, currentAdjudications).then(r => setRealDRG(apiToDRGDisplay(r))); }
+      }
+    } else {
+      // Fall back to standard answer-based DRG call
+      callDRGAPI(currentAnswers, null, currentAdjudications).then(r => setRealDRG(apiToDRGDisplay(r)));
+    }
+
+    setIcdGenerating(false);
+    setDrgLoading(false);
+  };
+
+  const documentCriterion = (key, text) => {
+    setCriteriaDocState(prev => ({ ...prev, [key]: text || true }));
+    setOpenCriteriaKey(null);
+    setCriteriaCustomText('');
+  };
 
   // Payer → criteria mapping (demo: Medicare FFS always, extendable for other payers)
   const payerMap = {
@@ -2375,7 +4939,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   const queries = [
     {
       key: "q1", code: "R65.21", desc: "Septic Shock", type: "MCC",
-      question: "Lactate 4.2 mmol/L + norepinephrine 0.08 mcg/kg/min despite 30 mL/kg IVF. Can you confirm Septic Shock (R65.21) as the principal diagnosis?",
+      question: "Your note describes suspected infection, persistent hypotension requiring vasopressor support to maintain MAP ≥65 mm Hg, and lactate >2 mmol/L despite adequate fluid resuscitation. These findings may be consistent with septic shock. Please clarify the diagnosis that best reflects your clinical judgment.",
       dictText: "Confirmed — Septic Shock (R65.21). Vasopressor-dependent hypotension, lactate 4.2 despite resuscitation. Norepinephrine 0.08 mcg/kg/min to maintain MAP ≥65.",
       options: [
         "Yes — Septic Shock (R65.21). Norepinephrine-dependent, lactate 4.2. Meets septic shock criteria.",
@@ -2411,7 +4975,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
     },
     {
       key: "q2", code: "N17.9", desc: "Acute Kidney Injury", type: "CC",
-      question: "Creatinine 2.8 mg/dL vs. documented baseline 1.4 mg/dL (100% rise, KDIGO Stage II). Please confirm AKI (N17.9) and note whether it is believed to be prerenal vs. intrinsic in the context of sepsis.",
+      question: "Creatinine has increased from 1.4 mg/dL to 2.8 mg/dL over [timeframe], which may be consistent with KDIGO Stage 2 acute kidney injury. Please clarify the diagnosis that best reflects your clinical judgment.",
       dictText: "AKI Stage II (N17.9) — prerenal, in the setting of septic shock. Creatinine doubled from baseline. Pip/Tazo dose-adjusted. Monitoring for recovery with resuscitation.",
       options: [
         "AKI Stage II (N17.9) — prerenal, sepsis-related. Creatinine 2.8 from 1.4 baseline. Pip/Tazo renally adjusted. Trending.",
@@ -2486,9 +5050,31 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
   const answered = Object.keys(answers).length;
 
   // ── Build the living note (left panel) ────────────────────────────────────
-  const q1Yes = answers.q1 && answers.q1.includes("R65.21");
-  const q2Yes = answers.q2 && answers.q2.includes("N17.9");
-  const q3Yes = answers.q3 && answers.q3.includes("G93.41");
+  const q1Yes       = getAnswerAdjudication('q1', answers, cdiAdjudications).intent === 'confirmed';
+  const q2Yes       = getAnswerAdjudication('q2', answers, cdiAdjudications).intent === 'confirmed';
+  const q3Yes       = getAnswerAdjudication('q3', answers, cdiAdjudications).intent === 'confirmed';
+  const renderedAddendumState = ['q1', 'q2', 'q3'].reduce((acc, key) => {
+    if (addendumState[key]) {
+      acc[key] = addendumState[key];
+    } else if (cdiAdjudications[key]) {
+      acc[key] = {
+        text: cdiAdjudications[key].text,
+        status: cdiAdjudications[key].status,
+        icdStatus: cdiAdjudications[key].icdStatus,
+      };
+    } else {
+      acc[key] = null;
+    }
+    return acc;
+  }, {});
+  // Physician clarified but did not confirm — show their note as a clarification
+  const q1Clarified = renderedAddendumState.q1?.status === 'clarified';
+  const q2Clarified = renderedAddendumState.q2?.status === 'clarified';
+  const q3Clarified = renderedAddendumState.q3?.status === 'clarified';
+  // Pending addenda
+  const q1Pending   = !q1Yes && !q1Clarified && renderedAddendumState.q1?.status === 'pending';
+  const q2Pending   = !q2Yes && !q2Clarified && renderedAddendumState.q2?.status === 'pending';
+  const q3Pending   = !q3Yes && !q3Clarified && renderedAddendumState.q3?.status === 'pending';
   const p1Yes = answers.p1 && answers.p1.includes("02HV33Z");
   const p2Yes = answers.p2 && answers.p2.includes("0T9B7ZZ");
   const diagAnswered = ['q1','q2','q3'].filter(k => answers[k]).length;
@@ -2498,120 +5084,212 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
     {
       id: "header",
       lines: [
-        converted ? "ADMISSION NOTE — Patel, Anil MD" : "OBS NOTE — Patel, Anil MD",
-        "04/15/2026 17:30 · MRN 00000001 · Enc 2026-0415-1847",
+        converted ? "ADMISSION H&P — Patel, Anil MD" : "OBSERVATION NOTE — Patel, Anil MD",
+        "04/15/2026 17:30  ·  MRN 00000001  ·  Enc 2026-0415-1847",
+        "Service: Internal Medicine  ·  Payer: Medicare FFS",
       ],
       style: "meta",
     },
     {
-      id: "base",
+      id: "cc",
       lines: [
-        "A/P:",
-        "1. Fever 103°F — source unclear. Cultures ordered.",
-        "2. Hypotension MAP 54 — IVF + vasopressor initiated.",
-        "3. Altered mental status — CT head ordered. GCS 13.",
-        "4. Creatinine 2.8 mg/dL (baseline 1.4).",
+        "CHIEF COMPLAINT",
+        "Fever, altered mental status, and hypotension × 6 hours.",
+      ],
+      style: "section",
+    },
+    {
+      id: "hpi",
+      lines: [
+        "HISTORY OF PRESENT ILLNESS",
+        "68M with T2DM (A1c 8.2), HTN, CKD Stage 3 (baseline Cr 1.4),",
+        "and s/p CABG 2019. Presents with 2-day history of progressive",
+        "fever, worsening confusion, and decreased urine output × 12h.",
+        "Per family, found increasingly obtunded at home. Denies chest",
+        "pain, shortness of breath, cough. EMS: BP 82/54, T 103.2°F.",
+        "2100 mL NS given in ED; MAP improved to 62 post-resuscitation.",
+      ],
+      style: "normal",
+    },
+    {
+      id: "pmh",
+      lines: [
+        "PAST MEDICAL / SURGICAL HISTORY",
+        "  · Type 2 DM (A1c 8.2)  · HTN  · CKD Stage 3  · s/p CABG 2019",
+        "ALLERGIES:  Penicillin → Rash",
+        "MEDS:  Metformin 500mg BD (held)  · Amlodipine 5mg QD",
+        "       Atorvastatin 40mg QHS  · Lisinopril 10mg QD (held)",
+      ],
+      style: "normal",
+    },
+    {
+      id: "obj",
+      lines: [
+        "OBJECTIVE",
+        "Vitals:  T 103.2°F  HR 118  BP 82/54 → 94/62 post-IVF",
+        "         RR 26  SpO₂ 91% on 2L NC  GCS 13 (E3V4M6)",
+        "Exam:    Ill-appearing, diaphoretic. Tachycardic, regular.",
+        "         Bibasilar crackles. Mild suprapubic tenderness.",
+        "         Oriented ×1, simple commands only.",
+        "Labs:    WBC 18.4  Lactate 4.2↑↑  Cr 2.8 (base 1.4)↑",
+        "         Procal 8.7  pH 7.28  HCO₃ 16  Glucose 242",
+        "         Blood Cx ×2 drawn  ·  UA + Urine Cx sent",
+      ],
+      style: "normal",
+    },
+    // A/P items: 3 states each — original | pending addendum (amber) | approved (inline)
+    {
+      id: "ap-header",
+      lines: ["ASSESSMENT & PLAN", ""],
+      style: "section",
+    },
+    {
+      id: "ap1",
+      lines: q1Yes ? [
+        "1. SEPTIC SHOCK (R65.21) — confirmed.",
+        "   Vasopressor-dependent. Norepi 0.08 mcg/kg/min. Lactate 4.2. Sepsis-3 met.",
+        "   Vancomycin + Pip/Tazo IV (renal-dosed). Cultures pending.",
+      ] : q1Clarified ? [
+        "1. FEVER + HYPOTENSION — unclear source. T 103.2°F, MAP 54.",
+        "   IVF resuscitation. UTI possible source. Antibiotics started.",
+        "   Physician note: " + (renderedAddendumState.q1?.text || ''),
+      ] : q1Pending ? [
+        "1. [ADDENDUM PENDING]",
+        "   " + (renderedAddendumState.q1?.text || ''),
+      ] : [
+        "1. FEVER + HYPOTENSION — unclear source. T 103.2°F, MAP 54.",
+        "   IVF resuscitation. UTI possible source. Antibiotics started.",
+      ],
+      style: q1Yes ? "added" : q1Clarified ? "clarified" : q1Pending ? "pending" : "normal",
+    },
+    {
+      id: "ap2",
+      lines: q2Yes ? [
+        "2. ACUTE KIDNEY INJURY, Stage II (N17.9) — confirmed.",
+        "   Cr 2.8 from 1.4 (KDIGO II). Prerenal, sepsis-related. Pip/Tazo renally dosed.",
+      ] : q2Clarified ? [
+        "2. ELEVATED CREATININE — Cr 2.8 (baseline 1.4, likely prerenal).",
+        "   Foley. BMP q6h. Dose-adjusted Pip/Tazo. Hold Metformin + Lisinopril.",
+        "   Physician note: " + (renderedAddendumState.q2?.text || ''),
+      ] : q2Pending ? [
+        "2. [ADDENDUM PENDING]",
+        "   " + (renderedAddendumState.q2?.text || ''),
+      ] : [
+        "2. ELEVATED CREATININE — Cr 2.8 (baseline 1.4, likely prerenal).",
+        "   Foley. BMP q6h. Dose-adjusted Pip/Tazo. Hold Metformin + Lisinopril.",
+      ],
+      style: q2Yes ? "added" : q2Clarified ? "clarified" : q2Pending ? "pending" : "normal",
+    },
+    {
+      id: "ap3",
+      lines: q3Yes ? [
+        "3. METABOLIC ENCEPHALOPATHY (G93.41) — confirmed.",
+        "   GCS 13, oriented ×1. CT head negative. Sepsis-associated. Neuro checks q4h.",
+      ] : q3Clarified ? [
+        "3. ALTERED MENTAL STATUS — GCS 13, oriented ×1.",
+        "   CT head ordered. Metabolic/infectious cause. Neuro checks q4h.",
+        "   Physician note: " + (renderedAddendumState.q3?.text || ''),
+      ] : q3Pending ? [
+        "3. [ADDENDUM PENDING]",
+        "   " + (renderedAddendumState.q3?.text || ''),
+      ] : [
+        "3. ALTERED MENTAL STATUS — GCS 13, oriented ×1.",
+        "   CT head ordered. Metabolic/infectious cause. Neuro checks q4h.",
+      ],
+      style: q3Yes ? "added" : q3Clarified ? "clarified" : q3Pending ? "pending" : "normal",
+    },
+    {
+      id: "ap-rest",
+      lines: [
+        "",
+        "4. HYPERGLYCEMIA — Glucose 242 (T2DM, A1c 8.2).",
+        "   Insulin sliding scale q6h. Hold Metformin given renal status.",
+        "",
+        "5. HEMODYNAMIC / MONITORING PLAN",
+        "   Arterial line placed. Hourly vitals. Continuous telemetry.",
       ],
       style: "normal",
     },
     ...(converted ? [{
       id: "status",
       lines: [
-        "STATUS: INPATIENT — Two-Midnight criteria met.",
-        "Expected LOS: 4–6 days. Payer: Medicare FFS.",
+        "ADMISSION STATUS: INPATIENT",
+        "Two-Midnight Rule criteria met. Expected LOS: 4–6 days.",
+        "Payer: Medicare FFS · CMS §412.3 attestation documented.",
       ],
       style: "status",
     }] : []),
-    ...(q1Yes ? [{
-      id: "q1",
-      lines: [
-        "5. SEPTIC SHOCK (R65.21) — principal diagnosis.",
-        "   Vasopressor-dependent. Norepi 0.08 mcg/kg/min.",
-        "   Lactate 4.2 mmol/L. Sepsis-3 criteria met.",
-      ],
-      style: "added",
-    }] : []),
-    ...(q2Yes ? [{
-      id: "q2",
-      lines: [
-        "6. ACUTE KIDNEY INJURY, Stage II (N17.9).",
-        "   Creatinine 2.8 from baseline 1.4 (×2 rise, 48h).",
-        "   Prerenal — sepsis-related. Pip/Tazo dose-adjusted.",
-      ],
-      style: "added",
-    }] : []),
     ...(q3Yes ? [{
-      id: "q3",
-      lines: [
-        "7. METABOLIC ENCEPHALOPATHY (G93.41).",
-        "   GCS 13, oriented ×1. No structural cause on CT.",
-        "   Sepsis-associated. Neuro checks q4h ordered.",
-      ],
-      style: "added",
-    }] : []),
+    }] : [undefined]).filter(Boolean),
     ...(converted ? [{
       id: "procs",
       lines: [
-        "Procedures:",
-        "Right internal jugular central venous catheter placed on 04/15 at",
-        "17:42 by Dr. Chen (Procedure Service) for vasopressor administration.",
-        "Post-procedure CXR confirmed good position; no pneumothorax.",
-        "",
-        "Foley catheter (18Fr) placed on 04/15 at 16:50 for continuous",
-        "hourly urine output monitoring in the setting of acute kidney",
-        "injury and ongoing sepsis workup.",
+        "PROCEDURES",
+        "· Right IJ central venous catheter — 04/15 17:42 (Dr. Chen)",
+        "  Post-procedure CXR: good position, no pneumothorax.",
+        "  Indication: vasopressor administration via central access.",
+        "· Foley catheter (18Fr) — 04/15 16:50",
+        "  Indication: hourly UO monitoring (AKI + sepsis workup).",
       ],
-      style: "added",
+      style: "section",
     }] : []),
   ];
 
   const noteStyleMap = {
-    meta:   { bg: "transparent", border: "transparent", color: "#888", fw: 400 },
-    normal: { bg: "transparent", border: "transparent", color: "#222", fw: 400 },
-    status: { bg: "#eff6ff",     border: "#93c5fd",     color: "#1e40af", fw: 700 },
-    added:  { bg: "#f0fdf4",     border: "#6ee7b7",     color: "#065f46", fw: 400 },
+    meta:       { bg: "transparent", border: "transparent",  color: "#888",    fw: 400 },
+    section:    { bg: "transparent", border: "transparent",  color: "#003366", fw: 700 },
+    normal:     { bg: "transparent", border: "transparent",  color: "#222",    fw: 400 },
+    status:     { bg: "#eff6ff",     border: "#93c5fd",      color: "#1e40af", fw: 700 },
+    added:      { bg: "#f0fdf4",     border: "#6ee7b7",      color: "#065f46", fw: 400 },
+    confirmed:  { bg: "#f0fdf4",     border: "transparent",  color: "#059669", fw: 400 },
+    pending:    { bg: "#fffbeb",     border: "#fcd34d",      color: "#92400e", fw: 400 },
+    clarified:  { bg: "#f8fafc",     border: "#e2e8f0",      color: "#475569", fw: 400 },
   };
 
   // CDI cards for the right panel
   const cdiCards = [
     {
       key: "q1",
-      evidence: "Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min · MAP 54",
-      gap:      "Your note says \"fever + low BP\" — chart confirms vasopressor-dependent Septic Shock",
-      add:      "5. SEPTIC SHOCK (R65.21) — vasopressor-dependent.",
+      evidence: "Lactate 4.2 mmol/L · Norepinephrine 0.08 mcg/kg/min initiated · MAP 54 · qSOFA 3/3",
+      gap:      "Your note describes suspected infection, persistent hypotension requiring vasopressor support to maintain MAP ≥65 mm Hg, and lactate >2 mmol/L despite adequate fluid resuscitation. These findings may be consistent with septic shock. Please clarify the diagnosis that best reflects your clinical judgment.",
+      add:      "1. SEPTIC SHOCK (R65.21)",
       noteLines: [
-        "5. SEPTIC SHOCK (R65.21) — principal diagnosis.",
-        "   Vasopressor-dependent. Norepi 0.08 mcg/kg/min.",
-        "   Lactate 4.2 mmol/L. Sepsis-3 criteria met.",
+        "Septic shock suspected. The patient has suspected infection with persistent hypotension requiring vasopressor support to maintain MAP ≥65 mm Hg and elevated lactate despite adequate fluid resuscitation.",
       ],
-      onYes: () => recordAnswer('q1', "R65.21 Septic Shock — confirmed"),
-      onNo:  () => recordAnswer('q1', "Uncertain — will reassess"),
+      options: [
+        { label: "Confirmed — Septic Shock (R65.21)", answer: "R65.21 Septic Shock — vasopressor-dependent, confirmed", style: "primary" },
+        { label: "Severe Sepsis (R65.20) — still titrating vasopressor", answer: "R65.20 Severe Sepsis — vasopressor requirement still being assessed, will re-evaluate", style: "secondary" },
+        { label: "Will document at next rounds", answer: "Deferred — hemodynamics evolving, will document by evening rounds", style: "defer" },
+        { label: "Not applicable", answer: "Not applicable to this patient at this time", style: "decline" },
+      ],
     },
     {
       key: "q2",
-      evidence: "Creatinine 2.8 vs. baseline 1.4 — 100% rise in 48h (KDIGO Stage II)",
-      gap:      "Your note says \"elevated creatinine\" — must be staged as AKI II for CC credit",
-      add:      "6. AKI, Stage II (N17.9) — prerenal, sepsis-related.",
+      evidence: "Creatinine 2.8 vs. baseline 1.4 — 100% rise (KDIGO Stage II threshold: ≥2× baseline) · UO 15 mL/hr on admission",
+      gap:      "Creatinine has increased from 1.4 mg/dL to 2.8 mg/dL over [timeframe], which may be consistent with KDIGO Stage 2 acute kidney injury. Please clarify the diagnosis that best reflects your clinical judgment.",
+      add:      "2. AKI, Stage II (N17.9)",
       noteLines: [
-        "6. ACUTE KIDNEY INJURY, Stage II (N17.9).",
-        "   Creatinine 2.8 from baseline 1.4 (×2 rise, 48h).",
-        "   Prerenal — sepsis-related. Pip/Tazo dose-adjusted.",
+        "Acute Kidney Injury, Stage II (N17.9) — creatinine 2.8 from baseline 1.4 (100% rise within 48h, KDIGO Stage II). Etiology: prerenal in the setting of hemodynamic compromise. Pip/Tazo renally dose-adjusted. Foley in place — monitoring UO hourly, BMP q6h.",
       ],
-      onYes: () => recordAnswer('q2', "N17.9 AKI Stage II — confirmed, prerenal sepsis-related"),
-      onNo:  () => recordAnswer('q2', "Not an acute injury — chronic change from CKD"),
+      options: [
+        { label: "AKI Stage II (N17.9) — prerenal, sepsis-related", answer: "N17.9 AKI Stage II — prerenal, sepsis-related, confirmed", style: "primary" },
+        { label: "AKI Stage I — mild, monitoring", answer: "N17.9 AKI Stage I — mild creatinine rise, monitoring trend", style: "secondary" },
+        { label: "Chronic from CKD, not acute", answer: "Chronic kidney disease progression — not an acute injury event", style: "decline" },
+      ],
     },
     {
       key: "q3",
-      evidence: "GCS 13, oriented ×1 · No sedation on MAR · CT head negative",
-      gap:      "Your note says \"confusion\" — needs documented as Metabolic Encephalopathy (G93.41)",
-      add:      "7. METABOLIC ENCEPHALOPATHY (G93.41) — sepsis-associated.",
+      evidence: "GCS 13 · Oriented ×1 · No sedation on MAR · CT head: no structural cause · Acute illness context",
+      gap:      "Your note documents altered mental status with GCS 13. With CT head negative and no sedatives, this is consistent with Metabolic Encephalopathy (G93.41) in the setting of acute illness — a specific, codeable diagnosis.",
+      add:      "3. Metabolic Encephalopathy (G93.41)",
       noteLines: [
-        "7. METABOLIC ENCEPHALOPATHY (G93.41).",
-        "   GCS 13, oriented ×1. No structural cause on CT.",
-        "   Sepsis-associated. Neuro checks q4h ordered.",
+        "Metabolic Encephalopathy (G93.41) — GCS 13, oriented ×1. CT head negative for structural cause. No sedating medications on MAR. Attributed to metabolic derangements in the setting of acute illness. Neuro checks q4h ordered, CAM screening initiated.",
       ],
-      onYes: () => recordAnswer('q3', "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed"),
-      onNo:  () => recordAnswer('q3', "No — mild AMS, not a separate diagnosis"),
+      options: [
+        { label: "Metabolic Encephalopathy (G93.41) — sepsis-associated", answer: "G93.41 Metabolic Encephalopathy — sepsis-associated, confirmed", style: "primary" },
+        { label: "Possible — still assessing, CT pending review", answer: "Possible G93.41 — AMS present, still assessing cause, will document definitively", style: "secondary" },
+        { label: "Not a separate diagnosis — mild AMS only", answer: "No — mild AMS likely fatigue/medication effect, not a codeable diagnosis", style: "decline" },
+      ],
     },
   ];
 
@@ -2652,55 +5330,263 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
       {/* ── LEFT: Living Note ─────────────────────────────────────────────── */}
       <div style={{ borderRight: "1px solid #e5e7eb", display: "flex", flexDirection: "column" }}>
         {/* Note header */}
-        <div style={{ padding: "8px 14px", background: "#f4f6f8", borderBottom: "1px solid #e5e7eb", display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ padding: "6px 14px", background: "#f4f6f8", borderBottom: "1px solid #e5e7eb", display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#374151" }}>📄 Patient Note</span>
           <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: converted ? "#059669" : "#d97706", fontWeight: 700 }}>
             {converted ? "● INPATIENT" : "● OBSERVATION"}
           </span>
         </div>
+
+        {/* Note evolution strip — shown when converted */}
+        {converted && (
+          <div style={{ padding: "5px 14px", background: "#1e293b", display: "flex", alignItems: "center", gap: 0 }}>
+            {[
+              { id: 'q1', icon: '💊', label: 'Sepsis / Shock' },
+              { id: 'q2', icon: '🫘', label: 'AKI' },
+              { id: 'q3', icon: '🧠', label: 'Encephalopathy' },
+            ].map((item, i) => {
+              const ad = renderedAddendumState[item.id];
+              const isApproved  = ad?.status === 'approved';
+              const isClarified = ad?.status === 'clarified';
+              const isPending   = ad?.status === 'pending';
+              return (
+                <div key={item.id} style={{ flex: 1, textAlign: "center" }}>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}>
+                    <span style={{ fontSize: 10 }}>{item.icon}</span>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7, color: "rgba(255,255,255,0.5)", lineHeight: 1.3 }}>{item.label}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: 2 }}>
+                      {/* Original */}
+                      <span style={{ width: 20, height: 4, borderRadius: 2, background: "#475569" }} title="Original" />
+                      <span style={{ fontFamily: "Tahoma", fontSize: 6, color: "rgba(255,255,255,0.3)" }}>→</span>
+                      {/* Pending */}
+                      <span style={{ width: 20, height: 4, borderRadius: 2, background: isPending || isApproved ? "#fbbf24" : "#334155" }} title="Addendum pending" />
+                      <span style={{ fontFamily: "Tahoma", fontSize: 6, color: "rgba(255,255,255,0.3)" }}>→</span>
+                      {/* Approved / Clarified */}
+                      <span style={{ width: 20, height: 4, borderRadius: 2, background: isApproved ? "#34d399" : isClarified ? "#94a3b8" : "#334155" }} title={isApproved ? "Approved" : isClarified ? "Clarified" : "Not yet documented"} />
+                    </div>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 7, color: isApproved ? "#34d399" : isClarified ? "#94a3b8" : isPending ? "#fbbf24" : "rgba(255,255,255,0.3)", marginTop: 2 }}>
+                      {isApproved ? "✓ documented" : isClarified ? "⚑ clarified" : isPending ? "⟳ pending" : "original"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {/* Note body */}
         <div style={{ padding: "14px 16px", flex: 1, overflowY: "auto" }}>
-          {noteBlocks.map(block => {
+
+          {/* Static note sections — header, CC, HPI, PMH, Objective always shown */}
+          {noteBlocks.filter(b => ['header','cc','hpi','pmh','obj'].includes(b.id)).map((block, bi) => {
             const s = noteStyleMap[block.style];
+            const indented = block.style === "added" || block.style === "status";
+            const isSection = block.style === "section";
+            const isConfirmed = block.style === "confirmed";
+
+            // Confirmed blocks render as slim inline annotation, not a full note block
+            if (isConfirmed) return (
+              <div key={block.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0 4px 0" }}>
+                <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", fontWeight: 600 }}>{block.lines[0]}</span>
+              </div>
+            );
+
             return (
               <div key={block.id} style={{
-                marginBottom: 10,
-                paddingLeft: block.style === "added" || block.style === "status" ? 10 : 0,
+                marginBottom: isSection ? 2 : 8,
+                marginTop: isSection && bi > 0 ? 10 : 0,
+                paddingLeft: indented ? 10 : 0,
                 borderLeft: `3px solid ${s.border}`,
                 background: s.bg,
-                paddingTop: block.style !== "normal" && block.style !== "meta" ? 4 : 0,
-                paddingBottom: block.style !== "normal" && block.style !== "meta" ? 4 : 0,
-                paddingRight: block.style !== "normal" && block.style !== "meta" ? 8 : 0,
+                paddingTop: indented ? 4 : 0,
+                paddingBottom: indented ? 4 : 0,
+                paddingRight: indented ? 8 : 0,
               }}>
                 {block.lines.map((line, i) => (
-                  <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: s.color, fontWeight: i === 0 && block.style === "added" ? 700 : s.fw, lineHeight: 1.65 }}>
-                    {line}
+                  <div key={i} style={{
+                    fontFamily: "'Courier New', monospace",
+                    fontSize: i === 0 && isSection ? 9 : 10,
+                    color: line === "" ? "transparent" : s.color,
+                    fontWeight: (i === 0 && (block.style === "added" || isSection)) ? 700 : s.fw,
+                    lineHeight: line === "" ? 0.5 : 1.65,
+                    letterSpacing: isSection && i === 0 ? 0.5 : 0,
+                  }}>
+                    {line || " "}
                   </div>
                 ))}
                 {(block.style === "added" || block.style === "status") && (
                   <div style={{ fontFamily: "Tahoma", fontSize: 8, color: block.style === "status" ? "#1d4ed8" : "#059669", marginTop: 3, opacity: 0.8 }}>
-                    {block.style === "status" ? "⟳ Updated by Docstribe" : "✓ Added to note by Docstribe"}
+                    {block.style === "status" ? "⟳ Updated by Docstribe" : "✓ Added to note"}
                   </div>
                 )}
               </div>
             );
           })}
-          {/* Pending diagnosis placeholders */}
-          {converted && cdiCards.filter(c => !answers[c.key]).map(c => (
-            <div key={c.key} style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "3px dashed #d1d5db", opacity: 0.45 }}>
-              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.65 }}>{c.add}</div>
-              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", marginTop: 2 }}>⋯ pending your response</div>
+          {/* ── A&P Section — comprehensive note or individual blocks ── */}
+          {noteGenerating ? (
+            /* Updating indicator */
+            <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "12px 0 4px 0" }}>
+              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+              <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#5b21b6" }}>Updating note…</span>
             </div>
-          ))}
+          ) : comprehensiveNote ? (
+            /* ── Comprehensive AI-generated A&P — integrates all physician responses ── */
+            <div style={{ marginBottom: 10 }}>
+              {/* A&P section header */}
+              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, fontWeight: 700, color: "#003366", marginBottom: 6, marginTop: 10, letterSpacing: 0.5 }}>
+                ASSESSMENT & PLAN
+              </div>
+              {/* The comprehensive note text — split on numbered items for clean rendering */}
+              {comprehensiveNote.split('\n').map((line, i) => {
+                const isBlank = !line.trim();
+                const isDiagnosis = /^\d+\./.test(line.trim());
+                return (
+                  <div key={i} style={{
+                    fontFamily: "Tahoma", fontSize: 10, lineHeight: isBlank ? 0.6 : 1.7,
+                    color: "#222", fontWeight: isDiagnosis ? 600 : 400,
+                    marginTop: isDiagnosis && i > 0 ? 8 : 0,
+                    paddingLeft: isDiagnosis ? 0 : (line.startsWith('   ') || line.startsWith('\t') ? 14 : 0),
+                  }}>
+                    {isBlank ? ' ' : line}
+                  </div>
+                );
+              })}
+              {/* Status block if converted */}
+              {converted && (
+                <div style={{ marginTop: 12, paddingLeft: 10, borderLeft: "3px solid #93c5fd", background: "#eff6ff", padding: "5px 10px" }}>
+                  <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, fontWeight: 700, color: "#1e40af" }}>ADMISSION STATUS: INPATIENT</div>
+                  <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#1e40af" }}>Two-Midnight Rule criteria met. Expected LOS: 4–6 days. Payer: Medicare FFS.</div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#1d4ed8", marginTop: 2, opacity: 0.8 }}>⟳ Updated by Docstribe</div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* ── Fallback: individual A&P blocks ── */
+            <>
+              {noteBlocks.filter(b => ['ap-header','ap1','ap2','ap3','ap-rest','status','confirmed','procs'].includes(b.id)).map((block, bi) => {
+                const s = noteStyleMap[block.style];
+                const indented   = block.style === "added" || block.style === "status";
+                const isSection  = block.style === "section";
+                const isConfirmed = block.style === "confirmed";
+                const isPending  = block.style === "pending";
+                const isClarified = block.style === "clarified";
+
+                if (isConfirmed) return (
+                  <div key={block.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0 4px 0" }}>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", fontWeight: 600 }}>{block.lines[0]}</span>
+                  </div>
+                );
+
+                return (
+                  <div key={block.id} style={{
+                    marginBottom: isSection ? 2 : 8,
+                    marginTop: isSection && bi > 0 ? 10 : 0,
+                    paddingLeft: indented || isPending || isClarified ? 10 : 0,
+                    borderLeft: `3px solid ${s.border}`,
+                    background: s.bg,
+                    paddingTop: (indented || isPending || isClarified) ? 4 : 0,
+                    paddingBottom: (indented || isPending || isClarified) ? 4 : 0,
+                    paddingRight: (indented || isPending || isClarified) ? 8 : 0,
+                  }}>
+                    {block.lines.map((line, i) => (
+                      <div key={i} style={{
+                        fontFamily: "'Courier New', monospace",
+                        fontSize: i === 0 && isSection ? 9 : 10,
+                        color: line === "" ? "transparent" : s.color,
+                        fontWeight: (i === 0 && (block.style === "added" || isSection)) ? 700 : s.fw,
+                        lineHeight: line === "" ? 0.5 : 1.65,
+                        letterSpacing: isSection && i === 0 ? 0.5 : 0,
+                      }}>
+                        {line || " "}
+                      </div>
+                    ))}
+                    {(block.style === "added" || block.style === "status") && (
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8, color: block.style === "status" ? "#1d4ed8" : "#059669", marginTop: 3, opacity: 0.8 }}>
+                        {block.style === "status" ? "⟳ Updated by Docstribe" : "✓ Added to note"}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {converted && orderPlanNotes.length > 0 && (
+            <div style={{ marginTop: 10, marginBottom: 10, paddingLeft: 10, borderLeft: "3px solid #93c5fd", background: "#eff6ff", paddingTop: 5, paddingBottom: 5, paddingRight: 10 }}>
+              <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9, fontWeight: 700, color: "#1e40af", marginBottom: 4, letterSpacing: 0.4 }}>
+                PLAN UPDATES
+              </div>
+              {orderPlanNotes.map((line, index) => (
+                <div key={`${line}-${index}`} style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#1f2937", lineHeight: 1.6, marginBottom: index === orderPlanNotes.length - 1 ? 0 : 4 }}>
+                  {line}
+                </div>
+              ))}
+              <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#1d4ed8", marginTop: 3, opacity: 0.8 }}>
+                ⟳ Added via Suggested Clinical Actions
+              </div>
+            </div>
+          )}
+
+          {/* Addendum element cards — shown when converted */}
+          {converted && [
+            { key: "q1", icon: "💊", label: "Septic Shock / Infection Source", original: "1. FEVER + HYPOTENSION — unclear source. Vasopressor initiated." },
+            { key: "q2", icon: "🫘", label: "Renal Function / AKI", original: "2. ELEVATED CREATININE — Cr 2.8 (baseline 1.4), likely prerenal." },
+            { key: "q3", icon: "🧠", label: "Mental Status / Encephalopathy", original: "3. ALTERED MENTAL STATUS — GCS 13, oriented ×1." },
+          ].map(el => {
+            const ad = renderedAddendumState[el.key];
+            const isApproved   = ad?.status === 'approved';
+            const isClarified  = ad?.status === 'clarified';
+            const hasPending   = ad?.status === 'pending';
+            const borderColor  = isApproved ? "#6ee7b7" : isClarified ? "#e2e8f0" : hasPending ? "#fcd34d" : "#e5e7eb";
+            const headerBg     = isApproved ? "#f0fdf4" : isClarified ? "#f8fafc" : hasPending ? "#fffbeb" : "#f8fafc";
+            const statusLabel  = isApproved ? "✓ Documented" : isClarified ? "⚑ Not yet confirmed" : hasPending ? "⟳ Pending" : "Original";
+            const statusColor  = isApproved ? "#059669" : isClarified ? "#475569" : hasPending ? "#92400e" : "#9ca3af";
+            return (
+              <div key={el.key} style={{ marginBottom: 8, border: `1px solid ${borderColor}`, borderRadius: 3, overflow: "hidden" }}>
+                <div style={{ padding: "4px 8px", background: headerBg, display: "flex", alignItems: "center", gap: 5 }}>
+                  <span style={{ fontSize: 11 }}>{el.icon}</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: isApproved ? "#065f46" : "#374151" }}>{el.label}</span>
+                  <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 7.5, color: statusColor, fontWeight: 600 }}>
+                    {statusLabel}
+                  </span>
+                </div>
+                <div style={{ padding: "4px 8px 3px 8px", fontFamily: "'Courier New', monospace", fontSize: 9.5, color: "#555", lineHeight: 1.55 }}>
+                  {el.original}
+                </div>
+                {/* Show physician's clarification or confirmation */}
+                {ad && ad.status !== 'declined' && (
+                  <div style={{
+                    margin: "0 8px 5px 8px", padding: "5px 8px",
+                    background: isApproved ? "#f0fdf4" : "#f8fafc",
+                    border: `1px solid ${isApproved ? "#86efac" : "#e2e8f0"}`,
+                    borderRadius: 2,
+                  }}>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, marginBottom: 2,
+                      color: isApproved ? "#059669" : "#64748b",
+                    }}>
+                      {isApproved ? "✓ Documented in note" : "Physician's note:"}
+                    </div>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: isApproved ? "#065f46" : "#374151", lineHeight: 1.6, fontStyle: isClarified ? "italic" : "normal" }}>
+                      {ad.text}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
-        {/* DRG footer — live */}
+        {/* DRG footer — live from API */}
         {converted && (() => {
-          const drg = deriveDRG(answers);
+          const drg = currentDRG(answers);
           return (
             <div style={{ padding: "7px 14px", background: drg.bg, borderTop: `2px solid ${drg.border}`, display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontFamily: "Courier New", fontSize: 14, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</span>
+              <span style={{ fontFamily: "Courier New", fontSize: 14, fontWeight: 700, color: drg.color }}>
+                DRG {drg.drg}
+              </span>
               <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: drg.color }}>{drg.label} · wt {drg.wt}</span>
-              <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Updates as you complete note ↑</span>
+              {drgLoading && <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#888" }}>⟳</span>}
+              <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>
+                {realDRG ? "● Live API · MS-DRG V43.1" : "Updates as you complete note ↑"}
+              </span>
             </div>
           );
         })()}
@@ -2713,7 +5599,7 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
           <span style={{ fontSize: 13 }}>🤖</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
           <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
-            {!converted ? "Status Review" : `Note Completion · ${diagAnswered}/3 added`}
+            {!converted ? "Status Review" : "Complete your admission note"}
           </span>
           <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
         </div>
@@ -2770,81 +5656,142 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
                 </div>
 
                 {criteriaTab === 'tm' && (
-                  <div style={{ padding: "8px 10px", background: "#f0fdf4" }}>
-                    {[
-                      { text: "≥2 midnights of medically necessary care expected", val: "LOS 4–6 days — septic shock + multi-organ dysfunction" },
-                      { text: "IP-level service intensity required",                val: "IV vasopressor + hemodynamic monitoring + serial labs" },
-                      { text: "OBS status clinically unsafe",                       val: "Vasopressor dependency = explicit contra-indication to OBS" },
-                    ].map((c, i) => (
-                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5, alignItems: "flex-start" }}>
-                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                        <div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#1a1a1a", fontWeight: 600 }}>{c.text}</div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                        </div>
-                      </div>
-                    ))}
-                    <div style={{ marginTop: 6 }}>
+                  <CriteriaTabContent bg="#f0fdf4" criteria={[
+                    {
+                      key: "tm1", text: "≥2 midnights of medically necessary care expected",
+                      documented: true,
+                      sources: [{ label: "Docstribe — clinical progression assessment", detail: "Based on vasopressor dependency, pending cultures, IV antibiotic course · 4–6 days", color: "#5b21b6", bg: "#f5f3ff" }],
+                    },
+                    {
+                      key: "tm2", text: "IP-level service intensity required",
+                      documented: true,
+                      sources: [
+                        { label: "MAR", detail: "Norepinephrine gtt + IV Pip/Tazo active", color: "#5b21b6", bg: "#f5f3ff" },
+                        { label: "Orders", detail: "q1h vitals · Foley · hemodynamic monitoring", color: "#065f46", bg: "#f0fdf4" },
+                      ],
+                    },
+                    {
+                      key: "tm3", text: "Physician attestation language in H&P",
+                      documented: !!criteriaDocState["tm3"],
+                      docText: criteriaDocState["tm3"],
+                      sources: criteriaDocState["tm3"] ? [{ label: "Physician Note — H&P", detail: "Attestation added", color: "#1e40af", bg: "#eff6ff" }] : [],
+                      chartSupports: "All Two-Midnight criteria are met clinically — explicit attestation phrase not yet in H&P note",
+                      docOptions: [
+                        { label: "Add standard attestation to H&P", text: "I expect this patient to require inpatient hospital care spanning at least two midnights based on vasopressor-dependent septic shock with multi-organ dysfunction. Expected LOS: 4–6 days." },
+                        { label: "Add brief attestation", text: "Patient requires ≥2 midnights of inpatient care — septic shock with vasopressor requirement and multi-organ dysfunction." },
+                      ],
+                    },
+                  ]} criteriaDocState={criteriaDocState} openKey={openCriteriaKey} setOpenKey={setOpenCriteriaKey} customText={criteriaCustomText} setCustomText={setCriteriaCustomText} onDocument={documentCriterion}>
+                    <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #bbf7d0" }}>
                       <CernerBtn primary={attestSigned} onClick={() => setAttestSigned(true)}>
                         {attestSigned ? "✓ Attestation Signed" : "Sign Two-Midnight Attestation"}
                       </CernerBtn>
                     </div>
-                  </div>
+                  </CriteriaTabContent>
                 )}
                 {criteriaTab === 'iq' && (
-                  <div style={{ padding: "8px 10px", background: "#f0f6ff" }}>
-                    {[
-                      { text: "Vasopressor for MAP ≥65 mmHg", val: "Norepinephrine 0.08 mcg/kg/min" },
-                      { text: "Lactate ≥2 mmol/L",            val: "4.2 mmol/L — 2× threshold" },
-                      { text: "Organ dysfunction ≥2 systems",  val: "Cardiovascular + Renal + CNS" },
-                    ].map((c, i) => (
-                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
-                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                        <div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 600, color: "#1a1a1a" }}>{c.text}</div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555", fontStyle: "italic" }}>{c.val}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <CriteriaTabContent bg="#f0f6ff" criteria={[
+                    {
+                      key: "iq1", text: "Vasopressor for MAP ≥65 mmHg",
+                      documented: true,
+                      sources: [
+                        { label: "MAR", detail: "Norepinephrine 0.08 mcg/kg/min active", color: "#5b21b6", bg: "#f5f3ff" },
+                        { label: "Vitals", detail: "MAP 54 mmHg on admission", color: "#c2410c", bg: "#fff7ed" },
+                      ],
+                    },
+                    {
+                      key: "iq2", text: "Lactate ≥2 mmol/L",
+                      documented: true,
+                      sources: [{ label: "Lab: LOINC 2524-7", detail: "Lactate 4.2 mmol/L — 2× threshold", color: "#0e7490", bg: "#ecfeff" }],
+                    },
+                    {
+                      key: "iq3", text: "Organ dysfunction ≥2 systems",
+                      documented: true,
+                      sources: [
+                        { label: "Lab: Creatinine 2.8", detail: "Renal dysfunction — KDIGO Stage II", color: "#0e7490", bg: "#ecfeff" },
+                        { label: "Vitals: MAP 58", detail: "Circulatory dysfunction", color: "#c2410c", bg: "#fff7ed" },
+                        { label: "Physician Note", detail: "GCS 13 — CNS dysfunction documented", color: "#1e40af", bg: "#eff6ff" },
+                      ],
+                    },
+                    {
+                      key: "iq4", text: "Reassessment plan documented",
+                      documented: !!criteriaDocState["iq4"],
+                      docText: criteriaDocState["iq4"],
+                      sources: criteriaDocState["iq4"] ? [{ label: "Physician Note", detail: "Reassessment plan added", color: "#1e40af", bg: "#eff6ff" }] : [],
+                      chartSupports: "Active orders exist (q6h BMP, serial lactates) but physician's reassessment plan not explicitly stated in A&P",
+                      docOptions: [
+                        { label: "Add reassessment plan to A&P", text: "Reassessment plan: serial lactates q6h, BMP q6h for AKI trending, vasopressor wean when MAP consistently ≥65 off pressors." },
+                        { label: "Add brief plan note", text: "Daily reassessment of vasopressor requirement, organ function, and antibiotic de-escalation per culture results." },
+                      ],
+                    },
+                  ]} criteriaDocState={criteriaDocState} openKey={openCriteriaKey} setOpenKey={setOpenCriteriaKey} customText={criteriaCustomText} setCustomText={setCriteriaCustomText} onDocument={documentCriterion} />
                 )}
                 {criteriaTab === 'mcg' && (
-                  <div style={{ padding: "8px 10px", background: "#fffbeb" }}>
-                    {[
-                      { title: "Vasopressor use", text: "Maximum severity tier — IP medical necessity automatic" },
-                      { title: "AKI in sepsis",   text: "Organ failure + renal dose adjustment required" },
-                      { title: "CNS dysfunction", text: "Sepsis-associated — q4h neuro monitoring required" },
-                    ].map((c, i) => (
-                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 5 }}>
-                        <span style={{ color: "#059669", fontWeight: 700, fontSize: 10, flexShrink: 0 }}>✓</span>
-                        <div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700 }}>{c.title}</div>
-                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555" }}>{c.text}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <CriteriaTabContent bg="#fffbeb" criteria={[
+                    {
+                      key: "mcg1", text: "Vasopressor use — maximum severity tier",
+                      documented: true,
+                      sources: [
+                        { label: "MAR", detail: "Norepinephrine gtt — maximum severity", color: "#5b21b6", bg: "#f5f3ff" },
+                        { label: "Orders", detail: "Hemodynamic monitoring active", color: "#065f46", bg: "#f0fdf4" },
+                      ],
+                    },
+                    {
+                      key: "mcg2", text: "AKI in sepsis — renal dose adjustment",
+                      documented: true,
+                      sources: [
+                        { label: "Lab: Creatinine 2.8", detail: "KDIGO Stage II — baseline 1.4", color: "#0e7490", bg: "#ecfeff" },
+                        { label: "Orders", detail: "Pip/Tazo renally dosed — documented in orders", color: "#065f46", bg: "#f0fdf4" },
+                      ],
+                    },
+                    {
+                      key: "mcg3", text: "CNS dysfunction — sepsis-associated encephalopathy",
+                      documented: !!criteriaDocState["mcg3"],
+                      docText: criteriaDocState["mcg3"],
+                      sources: criteriaDocState["mcg3"] ? [{ label: "Physician Note", detail: "Encephalopathy documented", color: "#1e40af", bg: "#eff6ff" }] : [],
+                      chartSupports: "GCS 13, oriented ×1 documented in objective section — but Metabolic Encephalopathy (G93.41) not explicitly named in A&P",
+                      docOptions: [
+                        { label: "Add Metabolic Encephalopathy to A&P", text: "Metabolic Encephalopathy (G93.41) — sepsis-associated. GCS 13, oriented ×1. No structural cause on CT. Neuro checks q4h ordered." },
+                        { label: "Document as AMS in context of sepsis", text: "Altered mental status — sepsis-associated metabolic encephalopathy. GCS 13. CT head negative for structural cause." },
+                      ],
+                    },
+                  ]} criteriaDocState={criteriaDocState} openKey={openCriteriaKey} setOpenKey={setOpenCriteriaKey} customText={criteriaCustomText} setCustomText={setCriteriaCustomText} onDocument={documentCriterion} />
                 )}
               </div>
 
               {/* ── Recommendation summary ── */}
               <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 8, lineHeight: 1.5 }}>
-                All criteria met — Inpatient admission appropriate:
+                Supporting evidence for inpatient status:
               </div>
-              {[
-                { icon: "💊", text: "Vasopressor-dependent — Norepinephrine 0.08 mcg/kg/min active" },
-                { icon: "📅", text: "Expected LOS 4–6 days — Two-Midnight criteria satisfied" },
-                { icon: "🫀", text: "3 organ dysfunctions: renal · circulatory · CNS" },
-              ].map((b, i) => (
-                <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "6px 10px", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 4, marginBottom: 5 }}>
-                  <span style={{ fontSize: 13, flexShrink: 0 }}>{b.icon}</span>
-                  <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.5 }}>{b.text}</span>
-                </div>
-              ))}
+              <SupportingEvidenceCard
+                icon="💊"
+                text="Vasopressor-dependent — Norepinephrine 0.08 mcg/kg/min active"
+                sources={[
+                  { label: "MAR", detail: "", color: "#5b21b6", bg: "#f5f3ff" },
+                  { label: "Vitals · MAP 54", detail: "", color: "#c2410c", bg: "#fff7ed" },
+                ]}
+              />
+              <LosAssessmentCard />
+              <SupportingEvidenceCard
+                icon="🫀"
+                text="3 organ dysfunctions: renal · circulatory · CNS"
+                sources={[
+                  { label: "Lab · Cr 2.8", detail: "", color: "#0e7490", bg: "#ecfeff" },
+                  { label: "Vitals · MAP 58", detail: "", color: "#c2410c", bg: "#fff7ed" },
+                  { label: "Physician Note · GCS 13", detail: "", color: "#1e40af", bg: "#eff6ff" },
+                ]}
+              />
 
               <div style={{ marginTop: 12 }}>
                 <button
-                  onClick={() => setConverted(true)}
+                  onClick={() => {
+                    // Reset CDI answers so physician always starts fresh on conversion
+                    setAddendumState({ q1: null, q2: null, q3: null });
+                    setComprehensiveNote(null);
+                    setAiICDOverride(null);
+                    setOrderPlanNotes([]);
+                    setConverted(true);
+                  }}
                   style={{
                     width: "100%", padding: "10px 0", background: "linear-gradient(180deg,#059669,#047857)",
                     color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
@@ -2854,122 +5801,223 @@ function ConvertToIPContent({ globalAnswers, setGlobalAnswers }) {
               </div>
             </div>
           ) : (
-            /* ── Note completion CDI ── */
+            /* ── Note completion — all suggestions at once ── */
             <div>
-              <div style={{ padding: "6px 10px", background: "#ecfdf5", border: "1px solid #6ee7b7", marginBottom: 14, display: "flex", gap: 8, alignItems: "center" }}>
-                <span style={{ fontSize: 13 }}>✓</span>
-                <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#065f46", fontWeight: 700 }}>Status converted — now completing your note</span>
-              </div>
 
-              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 12, lineHeight: 1.6 }}>
-                AI found <strong>3 diagnoses</strong> in your chart not yet in your note. Answer Yes or No — the note on the left updates instantly.
-              </div>
-
-              {cdiCards.map((card, idx) => {
-                const ans = answers[card.key];
-                const isYes = ans && ans.includes(idx === 0 ? "R65.21" : idx === 1 ? "N17.9" : "G93.41");
-                const isNo  = ans && !isYes;
-
-                if (ans) {
-                  return (
-                    <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isYes ? "#6ee7b7" : "#e5e7eb"}`, marginBottom: 6 }}>
-                      <span style={{ fontSize: 14, flexShrink: 0 }}>{isYes ? "✓" : "–"}</span>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: isYes ? "#065f46" : "#9ca3af", textDecoration: isNo ? "line-through" : "none" }}>{card.add}</div>
-                      </div>
-                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Yes — added" : "No — skipped"}</span>
-                    </div>
-                  );
-                }
-
+              {/* ── DRG — compact: current + if-suspected-confirmed ── */}
+              {(() => {
+                const cur = currentDRG(answers);
+                const susp = sdSuspectedDRG;
+                const suspWt = parseFloat(susp?.wt) || 0;
+                const curWt  = parseFloat(cur.wt) || 0;
+                const showSusp = susp && suspWt > curWt && susp.drg !== cur.drg;
                 return (
-                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", padding: "12px 12px", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
-                    {/* Evidence */}
-                    <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.evidence}</div>
-                    {/* Question */}
-                    <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.gap}</div>
-                    {/* Note preview — styled exactly like the left-panel "added" block */}
-                    <div style={{ marginBottom: 12 }}>
-                      <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#059669", fontWeight: 700, marginBottom: 3, textTransform: "uppercase", letterSpacing: 0.3 }}>
-                        ← if Yes, adds to your note:
+                  <div style={{ marginBottom: 10, display: "flex", gap: 6, alignItems: "stretch" }}>
+                    {/* Current */}
+                    <div style={{ flex: 1, border: "1px solid #e2e8f0", borderRadius: 3, padding: "7px 10px", background: "#f8fafc" }}>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#94a3b8", textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 3 }}>
+                        Current · {drgLoading ? "…" : realDRG ? "● Live" : "MS-DRG V43.1"}
                       </div>
-                      <div style={{ background: "#f0fdf4", border: "1px solid #6ee7b7", borderLeft: "3px solid #6ee7b7", padding: "6px 10px" }}>
-                        {card.noteLines.map((line, i) => (
-                          <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 9.5, color: "#065f46", fontWeight: i === 0 ? 700 : 400, lineHeight: 1.65 }}>{line}</div>
-                        ))}
+                      {drgLoading ? (
+                        <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+                      ) : (
+                        <>
+                          <div style={{ fontFamily: "'Courier New', monospace", fontSize: 20, fontWeight: 700, color: "#1e293b", lineHeight: 1 }}>{cur.drg}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#475569", marginTop: 2 }}>{cur.label}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#94a3b8" }}>wt {cur.wt}{realDRG?.gmlos ? ` · ${realDRG.gmlos}d` : ''}</div>
+                        </>
+                      )}
+                    </div>
+                    {/* Suspected confirmed */}
+                    {showSusp && (
+                      <div style={{ flex: 1, border: "1px dashed #fcd34d", borderRadius: 3, padding: "7px 10px", background: "#fffbeb" }}>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#92400e", textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 3 }}>If suspected confirmed</div>
+                        <div style={{ fontFamily: "'Courier New', monospace", fontSize: 20, fontWeight: 700, color: "#92400e", lineHeight: 1 }}>{susp.drg}</div>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#78350f", marginTop: 2 }}>{susp.label}</div>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#fcd34d" }}>wt {susp.wt}</div>
                       </div>
-                    </div>
-                    {/* Yes / No */}
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button onClick={card.onYes} style={{
-                        flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#059669,#047857)",
-                        color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 11,
-                        fontWeight: 700, cursor: "pointer", letterSpacing: 0.3,
-                      }}>Yes</button>
-                      <button onClick={card.onNo} style={{
-                        flex: 1, padding: "8px 0", background: "#fff", color: "#6b7280",
-                        border: "1px solid #d1d5db", fontFamily: "Tahoma", fontSize: 11, cursor: "pointer",
-                      }}>No</button>
-                    </div>
+                    )}
                   </div>
                 );
-              })}
+              })()}
+
+              <div style={{ padding: "5px 10px", background: "#ecfdf5", border: "1px solid #6ee7b7", marginBottom: 10, display: "flex", gap: 8, alignItems: "center" }}>
+                <span style={{ fontSize: 13 }}>✓</span>
+                <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#065f46", fontWeight: 700 }}>Status converted</span>
+              </div>
+
+              <AllCDISuggestionsPanel
+                cards={cdiCards}
+                addendumState={renderedAddendumState}
+                processingKeys={processingKeys}
+                onApplyAddendum={applyAddendum}
+                onNoteChange={(key, text) => {
+                  // Live update: physician typing in Modify → update note blocks immediately
+                  setAddendumState(prev => ({ ...prev, [key]: { text, status: 'pending' } }));
+                }}
+              />
 
               {diagAnswered === 3 && (
                 <div style={{ marginTop: 10, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
-                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete — diagnoses + procedures documented</div>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Note complete — diagnoses documented</div>
                   <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
-                    DRG {deriveDRG(answers).drg} · {deriveDRG(answers).label} · wt {deriveDRG(answers).wt}<br />
+                    {`DRG ${currentDRG(answers).drg} · ${currentDRG(answers).label} · wt ${currentDRG(answers).wt}`}
+                    {realDRG?.gmlos ? ` · GMLOS ${realDRG.gmlos}d` : ''}<br />
                     Proceed to ④ Morning Rounds →
                   </div>
                 </div>
               )}
 
-              {/* ── ICD-10 Live Summary Table ── */}
-              {(() => {
-                const codes = deriveICDCodes(answers);
-                const docCount = codes.filter(c => c.documented).length;
+              {/* ── ICD-10 Summary + Orders — only after all CDI queries answered ── */}
+              {diagAnswered === 3 && <><br/>{(() => {
+                const flagMap = {};
+                (realDRG?.dxFlags || []).forEach(f => { flagMap[f.code] = f; });
+
+                // Use LLM-structured codes (aiICDOverride) when available — these have icdStatus from signal analysis
+                // Fall back to deriveICDCodes when LLM hasn't run yet
+                const principal = answersToICDs(answers, cdiAdjudications).principal;
+                const allCodes = aiICDOverride
+                  ? aiICDOverride.map(c => ({
+                      code: c.code, desc: c.desc, type: c.ccMcc || '—',
+                      source: c.source || 'CDI', documented: c.icdStatus === 'confirmed',
+                      icdStatus: c.icdStatus || 'confirmed',
+                      isPrincipal: c.code === principal,
+                      evidence: c.evidence,
+                    }))
+                  : deriveICDCodes(answers, addendumState, cdiAdjudications).map(c => ({
+                      ...c, isPrincipal: c.code === principal,
+                    }));
+
+                const confirmedCodes   = allCodes.filter(c => c.icdStatus === 'confirmed' || c.icdStatus === 'pending');
+                const cdiSuspectedCodes = allCodes.filter(c => c.icdStatus === 'suspected');
+
+                const docCount = confirmedCodes.filter(c => c.documented).length;
+                const representedCodeSet = new Set(allCodes.map(c => normalizeIcdCode(c.code)));
+                // Merge CDI-suspected codes into the suspected section alongside chart-suspected codes
+                const allSuspectedCodes = [
+                  ...cdiSuspectedCodes.map(c => ({
+                    code: c.code, desc: c.desc, ccMcc: c.type,
+                    evidence: `Physician notes: "${cdiAdjudications[getQueryKeyForCode(c.code)]?.text || addendumState[getQueryKeyForCode(c.code)]?.text || 'uncertain'}"`,
+                    suspicion: 'possible', confirmOrder: 'Physician to re-assess and confirm or decline',
+                  })),
+                  ...sdSuspectedCodes.filter(s => !representedCodeSet.has(normalizeIcdCode(s.code))),
+                ];
                 return (
                   <div style={{ marginTop: 14, border: "1px solid #c4b5fd" }}>
                     <div style={{ padding: "6px 10px", background: "linear-gradient(180deg,#ede9fe,#ddd6fe)", borderBottom: "1px solid #c4b5fd", display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Summary</span>
-                      <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "#7c3aed" }}>· {docCount}/{codes.length} documented</span>
-                      <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 8.5, color: "#888" }}>CMS MS-DRG V43.1 · live</span>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#5b21b6", textTransform: "uppercase", letterSpacing: 0.3 }}>
+                        ICD-10 Summary
+                      </span>
+                      {icdGenerating && (
+                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+                      )}
+                      <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 8.5, color: realDRG ? "#059669" : "#888" }}>
+                        {realDRG ? "● Live · MS-DRG V43.1" : "MS-DRG V43.1"}
+                      </span>
                     </div>
                     <table style={{ width: "100%", borderCollapse: "collapse" }}>
                       <thead>
                         <tr style={{ background: "#f3f0ff" }}>
-                          {["ICD-10", "Diagnosis", "Type", "Source", ""].map(h => (
+                          {["ICD-10", "Diagnosis", "CC/MCC", "Sequence", ""].map(h => (
                             <th key={h} style={{ padding: "3px 6px", textAlign: "left", borderBottom: "1px solid #e9d5ff", color: "#5b21b6", fontSize: 7.5, fontWeight: 700, fontFamily: "Tahoma", whiteSpace: "nowrap" }}>{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {codes.map(c => (
-                          <tr key={c.code} style={{ background: c.documented ? "#f0fdf4" : "#fffbeb" }}>
-                            <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#003366", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.code}</td>
-                            <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #f0eeff" }}>{c.desc}</td>
-                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>
-                              <span style={{
-                                background: c.type === "MCC" ? "#fef2f2" : "#fff7ed",
-                                border: `1px solid ${c.type === "MCC" ? "#fca5a5" : "#fed7aa"}`,
-                                color: c.type === "MCC" ? "#cc0000" : "#cc6600",
-                                fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma",
-                              }}>{c.type}</span>
+                        {confirmedCodes.map((c, ri) => {
+                          const apiFlag = flagMap[stripDot(c.code)];
+                          const sev = apiFlag?.severity && apiFlag.severity !== 'NEITHER'
+                            ? apiFlag.severity : (c.type !== 'Principal' && c.type !== 'Secondary' ? c.type : '—');
+                          return (
+                            <tr key={c.code + ri} style={{
+                              background: c.isPrincipal ? "#eff6ff" : c.documented ? "#f0fdf4" : "#fffbeb",
+                              borderLeft: c.isPrincipal ? "3px solid #2563eb" : "3px solid transparent",
+                            }}>
+                              <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: c.isPrincipal ? "#1e40af" : "#003366", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.code}</td>
+                              <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #f0eeff" }}>{c.desc}</td>
+                              <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>
+                                {sev && sev !== '—' && sev !== 'NEITHER' ? (
+                                  <span style={{ background: sev === "MCC" ? "#fef2f2" : "#fff7ed", border: `1px solid ${sev === "MCC" ? "#fca5a5" : "#fed7aa"}`, color: sev === "MCC" ? "#cc0000" : "#cc6600", fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma" }}>{sev}</span>
+                                ) : <span style={{ color: "#94a3b8", fontSize: 8 }}>—</span>}
+                              </td>
+                              <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8, color: c.isPrincipal ? "#1e40af" : "#666", fontWeight: c.isPrincipal ? 700 : 400, borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.source}</td>
+                              <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", width: 22 }}>
+                                {c.documented ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 11 }}>✓</span> : <span style={{ color: "#d97706", fontSize: 11 }}>⏳</span>}
+                              </td>
+                            </tr>
+                          );
+                        })}
+
+                        {/* ── Suspected codes section ── */}
+                        {allSuspectedCodes.length > 0 && (
+                          <tr>
+                            <td colSpan={5} style={{ padding: "4px 6px 2px 6px", background: "#fffbeb", borderTop: "2px solid #fcd34d" }}>
+                              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span style={{ fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: "#92400e", textTransform: "uppercase", letterSpacing: 0.4 }}>
+                                  Suspected — based on physician documentation
+                                </span>
+                                {sdSuspectLoading && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#f59e0b", animation: "pulse 0.8s infinite", display: "inline-block" }} />}
+                                {sdSuspectedDRG && !sdSuspectLoading && allSuspectedCodes.length > 0 && (
+                                  <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 7.5, color: "#92400e" }}>
+                                    If confirmed → DRG <strong>{sdSuspectedDRG.drg}</strong> · wt {sdSuspectedDRG.wt}
+                                  </span>
+                                )}
+                              </span>
                             </td>
-                            <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8, color: "#666", fontStyle: c.source.startsWith("CDI") ? "italic" : "normal", borderBottom: "1px solid #f0eeff", whiteSpace: "nowrap" }}>{c.source}</td>
-                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0eeff", width: 22 }}>
-                              {c.documented
-                                ? <span style={{ color: "#059669", fontWeight: 700, fontSize: 11 }}>✓</span>
-                                : <span style={{ color: "#d97706", fontSize: 11 }}>⏳</span>}
+                          </tr>
+                        )}
+                        {allSuspectedCodes.map((c, i) => (
+                          <tr key={c.code + 'susp' + i} style={{ background: "#fffbeb" }}>
+                            <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#92400e", borderBottom: "1px solid #fef9c3", whiteSpace: "nowrap" }}>{c.code}</td>
+                            <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #fef9c3" }}>
+                              <div>{c.desc}</div>
+                              {c.evidence && <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#78350f", fontStyle: "italic", marginTop: 1 }}>{c.evidence}</div>}
+                            </td>
+                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #fef9c3", whiteSpace: "nowrap" }}>
+                              {c.ccMcc && c.ccMcc !== '—' ? <span style={{ background: "#fff7ed", border: "1px solid #fed7aa", color: "#92400e", fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma" }}>{c.ccMcc}</span> : <span style={{ color: "#94a3b8", fontSize: 8 }}>—</span>}
+                            </td>
+                            <td style={{ padding: "3px 6px", borderBottom: "1px solid #fef9c3" }}>
+                              <span style={{ fontFamily: "Tahoma", fontSize: 7.5, background: "#fef9c3", color: "#92400e", border: "1px solid #fcd34d", padding: "1px 5px", borderRadius: 8, fontWeight: 600, whiteSpace: "nowrap" }}>
+                                {c.suspicion === 'possible' ? '? Possible' : '⚑ Monitor'}
+                              </span>
+                            </td>
+                            <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #fef9c3", width: 22 }}>
+                              <span style={{ color: "#f59e0b", fontSize: 10 }}>?</span>
                             </td>
                           </tr>
                         ))}
+
                       </tbody>
                     </table>
+
+                    {/* Confirm orders for suspected codes */}
+                    {allSuspectedCodes.filter(c => c.confirmOrder).length > 0 && (
+                      <div style={{ padding: "5px 10px 8px 10px", background: "#fffbeb", borderTop: "1px solid #fde68a" }}>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#92400e", fontWeight: 700, marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                          Orders to confirm or rule out suspected diagnoses:
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          {allSuspectedCodes.filter(c => c.confirmOrder).map((c, i) => (
+                            <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "4px 8px", background: "#fff", border: "1px solid #fcd34d", borderRadius: 3 }}>
+                              <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#92400e", fontWeight: 700, flexShrink: 0 }}>{c.desc.split(' ').slice(0,3).join(' ')}</span>
+                              <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#555" }}>→ {c.confirmOrder}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
+
+              {/* ── Order Intelligence ── */}
+              <OrderIntelligencePanel
+                answers={answers}
+                suspectedCodes={sdSuspectedCodes}
+                onAddendum={appendOrderPlanNote}
+              />
+              </>}
+
             </div>
           )}
         </div>
@@ -3070,45 +6118,363 @@ function FHIRDay1Feed({ onComplete }) {
   );
 }
 
+// ─── Morning Rounds CDI Panel — same format as Status Determination ───────────
+function MorningCDISuggestionsPanel({ cards, cdiAnswers, adjudications = {}, processingKeys = {}, onApply }) {
+  const [loading,     setLoading]    = useState(true);
+  const [noteTexts,   setNoteTexts]  = useState({});
+  const [reformatting,setReformatting]=useState({});
+  const [modifying,   setModifying]  = useState(null);
+  const [modifyText,  setModifyText] = useState('');
+  const [dictating,   setDictating]  = useState(false);
+  const [dictDone,    setDictDone]   = useState(false);
+
+  useEffect(() => { batchGenerate(); }, []);
+
+  const batchGenerate = async () => {
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    let result = {};
+    if (apiKey) {
+      try {
+        const summaries = cards.map(c => `Key:${c.key} Evidence:${c.evidence} Context:${c.gap}`).join('\n\n');
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `You are Docstribe. Patient Day 1: ${PATIENT_CONTEXT.split('\n').slice(0,4).join(' ')}\nFor each item, generate a concise progress note A&P sentence (1-2 sentences, include ICD-10 code where applicable). Return ONLY JSON: {"suggestions":[{"key":"q4","text":"..."},{"key":"q5","text":"..."},{"key":"q6","text":"..."}]}` },
+              { role: 'user', content: summaries },
+            ],
+            temperature: 0.15, max_tokens: 350,
+            response_format: { type: "json_object" },
+          }),
+        });
+        const data = await res.json();
+        const parsed = JSON.parse(data.choices[0].message.content);
+        (parsed.suggestions || []).forEach(s => { result[s.key] = s.text; });
+      } catch {}
+    }
+    cards.forEach(c => { if (!result[c.key]) result[c.key] = c.noteLines[0]; });
+    setNoteTexts(result);
+    setLoading(false);
+  };
+
+  const applyModification = async (key) => {
+    const input = modifyText.trim();
+    if (!input) return;
+    setModifying(null); setDictDone(false); setModifyText('');
+    setReformatting(prev => ({ ...prev, [key]: true }));
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    let formatted = input;
+    if (apiKey) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: 'gpt-4o',
+            messages: [
+              { role: 'system', content: `Clinical documentation. Current note: "${noteTexts[key] || ''}". Rewrite as 1-2 clinical sentences reflecting physician modification. Include ICD-10 if indicated. Return ONLY the new text.` },
+              { role: 'user', content: `Physician says: "${input}"` },
+            ],
+            temperature: 0.2, max_tokens: 120,
+          }),
+        });
+        const data = await res.json();
+        formatted = data.choices[0].message.content.trim();
+      } catch {}
+    }
+    setNoteTexts(prev => ({ ...prev, [key]: formatted }));
+    setReformatting(prev => ({ ...prev, [key]: false }));
+  };
+
+  const startDictate = (key) => {
+    setDictating(true); setDictDone(false);
+    const ex = { q4: "yes confirmed uti as sepsis source, e coli, starting meropenem", q5: "yes metabolic acidosis confirmed, ph was low, improving with resuscitation", q6: "vasopressor weaning nicely, map holding, continue protocol" };
+    setTimeout(() => { setDictating(false); setDictDone(true); setModifyText(ex[key] || ''); }, 2200);
+  };
+
+  if (loading) return (
+    <div>
+      <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#888", marginBottom: 8 }}>Preparing documentation from overnight results…</div>
+      {cards.map(c => (
+        <div key={c.key} style={{ border: "1px solid #e5e7eb", borderRadius: 3, marginBottom: 7, overflow: "hidden" }}>
+          <div style={{ padding: "6px 10px", background: "#f8fafc", display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+            <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed" }}>{c.add} — preparing…</span>
+          </div>
+          <div style={{ padding: "8px 10px" }}><div style={{ height: 28, background: "#f1f5f9", borderRadius: 2 }} /></div>
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div>
+      {cards.map(card => {
+        const noteText   = noteTexts[card.key] || card.noteLines[0];
+        const isLLM      = processingKeys[card.key];
+        const isRefmt    = reformatting[card.key];
+        const ans        = cdiAnswers[card.key];
+        const responseAdj = getAnswerAdjudication(card.key, cdiAnswers, adjudications);
+        const responseStatus = responseAdj.intent;
+        const responseText = responseAdj.text || stripAnswerPrefix(ans);
+        const isResponded = responseStatus !== 'pending';
+        const isModOpen  = modifying === card.key;
+
+        if (isResponded) return (
+          <div key={card.key} style={{
+            padding: "7px 10px",
+            marginBottom: 7,
+            background: responseStatus === 'confirmed' ? "#f0fdf4" : responseStatus === 'suspected' ? "#fffbeb" : "#f8fafc",
+            border: `1px solid ${responseStatus === 'confirmed' ? "#6ee7b7" : responseStatus === 'suspected' ? "#fcd34d" : "#e2e8f0"}`,
+            borderRadius: 3,
+            display: "flex",
+            gap: 8,
+            alignItems: "flex-start",
+          }}>
+            <span style={{ fontSize: 13 }}>{responseStatus === 'confirmed' ? '✓' : responseStatus === 'suspected' ? '?' : '–'}</span>
+            <div style={{ flex: 1 }}>
+              <div style={{
+                fontFamily: "Tahoma",
+                fontSize: 9,
+                fontWeight: 700,
+                color: responseStatus === 'confirmed' ? "#065f46" : responseStatus === 'suspected' ? "#92400e" : "#64748b",
+              }}>{card.add}</div>
+              <div style={{
+                fontFamily: "Tahoma",
+                fontSize: 9,
+                color: responseStatus === 'confirmed' ? "#065f46" : responseStatus === 'suspected' ? "#92400e" : "#64748b",
+                lineHeight: 1.55,
+                marginTop: 2,
+              }}>{responseText || 'Declined'}</div>
+            </div>
+            <span style={{
+              fontFamily: "Tahoma",
+              fontSize: 8,
+              color: responseStatus === 'confirmed' ? "#059669" : responseStatus === 'suspected' ? "#d97706" : "#94a3b8",
+              fontWeight: 700,
+            }}>
+              {responseStatus === 'confirmed' ? 'In note' : responseStatus === 'suspected' ? 'Suspected' : 'Declined'}
+            </span>
+          </div>
+        );
+
+        return (
+          <div key={card.key} style={{ border: "1px solid #e2e8f0", background: "#fff", marginBottom: 10, borderRadius: 3, overflow: "hidden" }}>
+            <div style={{ padding: "6px 10px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+              <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 3 }}>📡 {card.evidence}</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#374151", lineHeight: 1.55 }}>{card.gap}</div>
+            </div>
+            <div style={{ padding: "9px 10px" }}>
+              {(isLLM || isRefmt) ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 0" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5b21b6", animation: "pulse 0.8s infinite", display: "inline-block" }} />
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#5b21b6" }}>{isLLM ? "Reading your response…" : "Updating note text…"}</span>
+                </div>
+              ) : (
+                <>
+                  <textarea value={noteText} onChange={e => setNoteTexts(prev => ({ ...prev, [card.key]: e.target.value }))}
+                    style={{ width: "100%", height: 58, fontFamily: "Tahoma", fontSize: 10, padding: "6px 8px", border: "1px solid #c4b5fd", background: "#faf5ff", resize: "vertical", boxSizing: "border-box", color: "#1e1b4b", lineHeight: 1.65, marginBottom: 8 }} />
+
+                  {isModOpen && (
+                    <div style={{ marginBottom: 8, border: "1px solid #c4b5fd", borderRadius: 3, overflow: "hidden" }}>
+                      <div style={{ padding: "4px 9px", background: "linear-gradient(135deg,#6d28d9,#4c1d95)", display: "flex", alignItems: "center", gap: 5 }}>
+                        <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#fff", fontWeight: 600 }}>Docstribe</span>
+                        <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.7)" }}>— speak or type your change</span>
+                        <button onClick={() => { setModifying(null); setDictDone(false); setModifyText(''); }} style={{ marginLeft: "auto", padding: "1px 6px", background: "rgba(255,255,255,0.15)", color: "#fff", border: "none", cursor: "pointer", borderRadius: 2, fontSize: 8, fontFamily: "Tahoma" }}>✕</button>
+                      </div>
+                      <div style={{ padding: "7px 9px", background: "#faf5ff" }}>
+                        {!dictating && !dictDone && (
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button onClick={() => startDictate(card.key)} style={{ flex: 1, padding: "7px 0", background: "linear-gradient(135deg,#6d28d9,#4c1d95)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10, fontWeight: 600, cursor: "pointer", borderRadius: 2 }}>🎤 Speak</button>
+                            <button onClick={() => setDictDone(true)} style={{ flex: 1, padding: "7px 0", background: "#fff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 10, fontWeight: 600, cursor: "pointer", borderRadius: 2 }}>✏ Type</button>
+                          </div>
+                        )}
+                        {dictating && <div style={{ display: "flex", alignItems: "center", gap: 7 }}><span style={{ width: 9, height: 9, borderRadius: "50%", background: "#cc0000", animation: "pulse 0.6s infinite", display: "inline-block" }} /><span style={{ fontFamily: "Tahoma", fontSize: 10, color: "#cc0000", fontWeight: 600 }}>Listening…</span></div>}
+                        {dictDone && (
+                          <>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#5b21b6", marginBottom: 4 }}>Transcribed — click Update:</div>
+                            <textarea value={modifyText} onChange={e => setModifyText(e.target.value)}
+                              style={{ width: "100%", height: 44, fontFamily: "Tahoma", fontSize: 9.5, padding: "4px 7px", border: "1px solid #a78bfa", resize: "none", boxSizing: "border-box", marginBottom: 6 }} />
+                            <div style={{ display: "flex", gap: 5 }}>
+                              <button onClick={() => applyModification(card.key)} style={{ padding: "5px 12px", background: "linear-gradient(180deg,#059669,#047857)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 2, fontWeight: 600 }}>Update note text</button>
+                              <button onClick={() => { setDictDone(false); setModifyText(''); startDictate(card.key); }} style={{ padding: "5px 9px", background: "#fff", color: "#5b21b6", border: "1px solid #a78bfa", fontFamily: "Tahoma", fontSize: 9, cursor: "pointer", borderRadius: 2 }}>Re-record</button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", gap: 7 }}>
+                    <button onClick={() => onApply(card.key, noteText)} style={{ flex: 1, padding: "8px 0", background: "linear-gradient(180deg,#059669,#047857)", color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10.5, fontWeight: 700, cursor: "pointer", borderRadius: 3 }}>✓ Add to note</button>
+                    {!isModOpen && <button onClick={() => { setModifying(card.key); setModifyText(''); setDictDone(false); }} style={{ padding: "8px 12px", background: "#f5f3ff", color: "#5b21b6", border: "1px solid #c4b5fd", fontFamily: "Tahoma", fontSize: 9.5, fontWeight: 600, cursor: "pointer", borderRadius: 3 }}>✏/🎤 Modify</button>}
+                    <button onClick={() => onApply(card.key, 'not applicable')} style={{ padding: "8px 10px", background: "#fff", color: "#9ca3af", border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 9.5, cursor: "pointer", borderRadius: 3 }}>Skip</button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── STEP 4: Day 1 Rounds + CDI Gaps ─────────────────────────────────────────
-function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
-  const [cdiAnswers, setCdiAnswers] = useState({});
+function DailyRoundsContent({ globalAnswers, setGlobalAnswers, mrCdiAnswers = {}, setMrCdiAnswers, cdiAdjudications = {}, setCdiAdjudications }) {
+  // cdiAnswers now lives at App level — survives sidebar navigation
+  const cdiAnswers = mrCdiAnswers;
   const [fhirDone, setFhirDone] = useState(false);
   const [expandedEvidence, setExpandedEvidence] = useState({});
+  const [mrProcessingKeys, setMrProcessingKeys] = useState({});
+  // Live DRG from grouper API — updates as physician adds morning CDI responses
+  const [mrRealDRG,      setMrRealDRG]      = useState(null);
+  const [mrDrgLoading,   setMrDrgLoading]   = useState(false);
+  // Suspected codes — AI-extracted from physician note text
+  const [suspectedCodes,  setSuspectedCodes]  = useState([]);
+  const [suspectedDRG,    setSuspectedDRG]    = useState(null);
+  const [suspectLoading,  setSuspectLoading]  = useState(false);
+
+  const ga = globalAnswers || {};
+  const allAnswers = { ...ga, ...cdiAnswers };
+
+  // Call DRG API whenever morning rounds answers change
+  useEffect(() => {
+    setMrDrgLoading(true);
+    callDRGAPI(allAnswers, null, cdiAdjudications).then(r => {
+      if (r) setMrRealDRG(apiToDRGDisplay(r));
+      setMrDrgLoading(false);
+    });
+  }, [JSON.stringify(cdiAnswers), JSON.stringify(ga), JSON.stringify(cdiAdjudications)]);
+
+  // Extract suspected diagnoses from physician note text using AI
+  useEffect(() => {
+    if (!fhirDone) return;
+    extractSuspectedCodes();
+  }, [fhirDone, JSON.stringify(allAnswers)]);
+
+  const extractSuspectedCodes = async () => {
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    if (!apiKey) {
+      // Fallback suspicions based on chart data
+      setSuspectedCodes(FALLBACK_SUSPECTED);
+      callDRGAPI({ ...allAnswers, q_susp1: 'J189 pneumonia', q_susp2: 'A419 sepsis' }, null, cdiAdjudications)
+        .then(r => { if (r) setSuspectedDRG(apiToDRGDisplay(r)); });
+      return;
+    }
+    setSuspectLoading(true);
+    // Build note context from physician responses
+    const noteContext = Object.entries(allAnswers)
+      .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : ''}`)
+      .filter(s => s.includes('–') || s.includes('confirmed') || s.includes('possible') || s.includes('monitoring'))
+      .join('\n');
+
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: 'gpt-4o',
+          messages: [
+            { role: 'system', content: `You are a clinical coding specialist. Analyze the physician's documented note and chart findings to identify SUSPECTED (not yet confirmed) diagnoses — things the physician is monitoring, considering, or has noted as "possible"/"likely".
+
+Patient Day 1 context:
+${PATIENT_CONTEXT}
+Chart findings: CT shows bibasilar infiltrates (possible CAP), Vancomycin trough 22.4 (supratherapeutic), VBG acidosis improving.
+Physician responses: ${noteContext || 'Monitoring vasopressor wean, UTI confirmed, metabolic acidosis resolving.'}
+
+Return ONLY JSON:
+{"suspected":[
+  {"code":"J189","desc":"Community-acquired Pneumonia","ccMcc":"MCC","evidence":"Bibasilar infiltrates on CT","suspicion":"possible","confirmOrder":"Repeat CXR + sputum culture"},
+  ...
+]}
+Maximum 3 suspected codes. Only include clinically justified suspicions.` },
+            { role: 'user', content: 'Extract suspected diagnoses from the clinical picture.' },
+          ],
+          temperature: 0.2, max_tokens: 400,
+          response_format: { type: "json_object" },
+        }),
+      });
+      const data = await res.json();
+      const parsed = JSON.parse(data.choices[0].message.content);
+      const suspects = parsed.suspected || [];
+      setSuspectedCodes(suspects);
+
+      // Calculate DRG if suspected codes were all confirmed
+      if (suspects.length > 0) {
+        const { principal, secondary } = answersToICDs(allAnswers, cdiAdjudications);
+        const withSuspects = {
+          ...allAnswers,
+          ...Object.fromEntries(suspects.map((s, i) => [`susp_${i}`, `${s.code} confirmed`])),
+        };
+        // Build code list with suspects as additional secondaries
+        const suspectCodes = suspects.map(s => s.code);
+        const extendedSecondary = [...secondary, ...suspectCodes].filter(Boolean);
+        try {
+          const drgRes = await fetch(DRG_API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              principal_diagnosis: stripDot(principal),
+              secondary_diagnoses: extendedSecondary.map(c => ({ code: stripDot(c), poa: 'Y' })),
+              procedures: [], age_years: 68, sex: 'M', discharge_status: '01',
+            }),
+          });
+          if (drgRes.ok) setSuspectedDRG(apiToDRGDisplay(await drgRes.json()));
+        } catch {}
+      }
+    } catch {
+      setSuspectedCodes(FALLBACK_SUSPECTED);
+    }
+    setSuspectLoading(false);
+  };
+
+  const FALLBACK_SUSPECTED = [
+    { code: "J189",  desc: "Community-acquired Pneumonia",  ccMcc: "MCC", evidence: "Bibasilar infiltrates on CT chest", suspicion: "possible", confirmOrder: "Repeat CXR + sputum culture" },
+    { code: "Y395",  desc: "Vancomycin nephrotoxicity risk", ccMcc: "—",  evidence: "Trough 22.4 µg/mL (supratherapeutic) + AKI Stage II", suspicion: "monitor", confirmOrder: "Renal function panel + trough levels" },
+  ];
   const toggleEvidence = (key) => setExpandedEvidence(prev => ({ ...prev, [key]: !prev[key] }));
 
-  // Auto-advance after 1.5s — simulates overnight results arriving
   useEffect(() => {
     const t = setTimeout(() => setFhirDone(true), 1500);
     return () => clearTimeout(t);
   }, []);
 
   const recordCdiAnswer = (key, val) => {
-    setCdiAnswers(p => ({ ...p, [key]: val }));
+    setMrCdiAnswers && setMrCdiAnswers(p => ({ ...p, [key]: val }));
     setGlobalAnswers && setGlobalAnswers(prev => ({ ...prev, [key]: val }));
   };
 
-  // 2 targeted Day 1 queries — new results now available from overnight
+  // Morning rounds uses the same canonical LLM adjudication object as admission CDI.
+  const applyMrAddendum = async (key, text) => {
+    if (!text || text === 'not applicable') {
+      const adjudication = buildFallbackAdjudication(key, text || 'not applicable');
+      recordCdiAnswer(key, buildStoredAnswer(adjudication));
+      setCdiAdjudications && setCdiAdjudications(prev => ({ ...prev, [key]: adjudication }));
+      return;
+    }
+    setMrProcessingKeys(prev => ({ ...prev, [key]: true }));
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+    const adjudication = await adjudicateCdiInput({ apiKey, key, text });
+    const storedAnswer = buildStoredAnswer(adjudication);
+    recordCdiAnswer(key, storedAnswer);
+    setCdiAdjudications && setCdiAdjudications(prev => ({ ...prev, [key]: adjudication }));
+    setMrProcessingKeys(prev => ({ ...prev, [key]: false }));
+  };
+
+  // Morning CDI cards — evidence-first, non-prescriptive format matching Status Determination
+  // Morning Rounds: 1 CDI prompt only — the genuinely new overnight finding (culture result)
+  // Status Determination already covers 3 (Septic Shock, AKI, Encephalopathy)
+  // Total across encounter: 4 maximum
   const cdiGaps = [
     {
-      key: "q4", code: "N39.0 + B96.20", desc: "UTI source + Organism", type: "—",
-      question: "Urine culture finalized: E. coli ESBL+ >100K CFU/mL. Please add UTI (N39.0) as the sepsis source and the organism E. coli ESBL+ (B96.20) to today's A&P — needed for coding specificity and payer denial defense.",
-      dictText: "UTI (N39.0) confirmed as primary sepsis source. Urine culture: E. coli ESBL+ >100K CFU/mL (B96.20). De-escalating to Meropenem per sensitivity.",
-      options: [
-        "UTI (N39.0) — primary sepsis source confirmed. E. coli ESBL+ (B96.20) >100K CFU/mL. Meropenem started per sensitivity.",
-        "UTI (N39.0) confirmed. Organism E. coli ESBL+ (B96.20) documented. Continuing coverage pending full sensitivity review.",
-        "Will document UTI source and organism in tomorrow's note once culture reviewed in full.",
-      ]
-    },
-    {
-      key: "q5", code: "E87.2", desc: "Metabolic Acidosis", type: "CC",
-      question: "VBG from overnight: pH 7.28, HCO3 16 mEq/L, anion gap 18. This is consistent with Metabolic Acidosis (E87.2). Can you add this to today's A&P as a separately addressed complication of septic shock?",
-      dictText: "Metabolic Acidosis (E87.2) — anion gap acidosis from lactic acidosis in setting of septic shock. pH 7.28, HCO3 16, AG 18. Trending toward correction with resuscitation.",
-      options: [
-        "Metabolic Acidosis (E87.2) — anion gap acidosis, lactic origin. pH 7.28, HCO3 16, AG 18. Improving with resuscitation.",
-        "Metabolic Acidosis (E87.2) — resolving. Bicarb trending up; will continue to monitor.",
-        "Not documenting separately — pH abnormality is transient and addressed within sepsis management.",
-      ]
+      key: "q4",
+      add: "Infection source + Organism",
+      evidence: "Urine Cx FINALIZED · E. coli ESBL+ >100K CFU/mL · Meropenem: Sensitive",
+      gap: "Overnight culture confirmed E. coli ESBL+ as the sepsis source. Documenting UTI (N39.0) as the primary source and the organism (B96.20) completes the infection picture and supports the antibiotic de-escalation to Meropenem.",
+      noteLines: ["UTI (N39.0) — confirmed primary sepsis source. Urine culture: E. coli ESBL+ (B96.20) >100K CFU/mL. Antibiotics de-escalated to Meropenem per sensitivity results."],
     },
   ];
 
@@ -3224,72 +6590,132 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
       onNo:  () => recordCdiAnswer('q6', "No — skipped"),
     },
   ];
-  const overnightAnswered = overnightCards.filter(c => cdiAnswers[c.key]).length;
+  // overnightAnswered counts from cdiGaps (the new format), not the old overnightCards
+  const overnightAnswered = cdiGaps.filter(c => cdiAnswers[c.key]).length;
 
   // ── Build the living progress note ────────────────────────────────────────
-  const ga = globalAnswers || {};
-  const q4Yes = cdiAnswers.q4 && cdiAnswers.q4.includes("N39.0");
-  const q5Yes = cdiAnswers.q5 && cdiAnswers.q5.includes("E87.2");
-  const q6Yes = cdiAnswers.q6 && cdiAnswers.q6.includes("wean");
+  // ga + allAnswers already defined above
+  const q4Adj = getAnswerAdjudication('q4', allAnswers, cdiAdjudications);
+  const q5Adj = getAnswerAdjudication('q5', allAnswers, cdiAdjudications);
+  const q6Adj = getAnswerAdjudication('q6', allAnswers, cdiAdjudications);
+  const q4Status = q4Adj.intent;
+  const q5Status = q5Adj.intent;
+  const q6Status = q6Adj.intent;
+  const q4Yes = q4Status === 'confirmed';
+  const q5Yes = q5Status === 'confirmed';
+  const q6Yes = q6Status === 'confirmed';
+  const q4Clarified = q4Status === 'suspected';
+  const q5Clarified = q5Status === 'suspected';
+  const q6Clarified = q6Status === 'suspected';
+  const day1Codes = deriveICDCodes(allAnswers, {}, cdiAdjudications);
+  const confirmedDay1Codes = day1Codes.filter(c => c.documented);
+  const cdiSuspectedDay1Codes = day1Codes.filter(c => c.icdStatus === 'suspected');
+  const representedDay1Codes = new Set(day1Codes.map(c => normalizeIcdCode(c.code)));
+  const allDay1SuspectedCodes = [
+    ...cdiSuspectedDay1Codes.map(c => ({
+      code: c.code,
+      desc: c.desc,
+      ccMcc: c.type,
+      evidence: `Physician notes: "${cdiAdjudications[getQueryKeyForCode(c.code)]?.text || stripAnswerPrefix(allAnswers[getQueryKeyForCode(c.code)]) || 'uncertain'}"`,
+      suspicion: 'possible',
+      confirmOrder: 'Physician to re-assess and confirm or decline',
+    })),
+    ...suspectedCodes.filter(c => !representedDay1Codes.has(normalizeIcdCode(c.code))),
+  ];
 
   const progressNoteBlocks = [
     {
       id: "header",
-      lines: ["PROGRESS NOTE — DAY 1", "04/16/2026 08:15 · Patel, Anil MD · 4W-412"],
+      lines: [
+        "PROGRESS NOTE — DAY 1",
+        "04/16/2026 08:15  ·  Patel, Anil MD  ·  4W-412 Bed A",
+      ],
       style: "meta",
     },
     {
-      id: "stable",
+      id: "subj",
       lines: [
-        "SUBJECTIVE: Less confused overnight. Fevers resolved.",
-        "MAP improving on reduced vasopressor.",
+        "SUBJECTIVE",
+        "Patient reports feeling less confused overnight. Fevers have resolved.",
+        "Still fatigued. Tolerating sips of clear liquids. No new complaints.",
+      ],
+      style: "section2",
+    },
+    {
+      id: "obj",
+      lines: [
+        "OBJECTIVE",
+        "T 37.9°C  HR 94  BP 118/72  MAP 79  RR 18  SpO₂ 96% on 1L NC",
+        "Norepinephrine 0.04 mcg/kg/min (weaned from 0.08 overnight).",
+        "Overnight labs: Lactate 2.1 ↓  Creatinine 2.6 ↓  WBC 14.2 ↓",
+        "VBG: pH 7.31  HCO₃ 18  — improving. Urine output 55 mL/hr.",
+      ],
+      style: "section2",
+    },
+    {
+      id: "ap",
+      lines: [
+        "ASSESSMENT & PLAN",
         "",
-        "OBJECTIVE:",
-        "T 37.9°C · HR 94 · BP 118/72 · MAP 79",
-        "Norepi 0.04 mcg/kg/min (weaned from 0.08)",
-        "Lactate 2.1 ↓ · Creatinine 2.6 ↓ · WBC 14.2 ↓",
+        q4Yes
+          ? "1. Septic Shock (R65.21) — improving hemodynamically. Source confirmed: UTI (N39.0) — E. coli ESBL+ (B96.20) >100K CFU/mL on urine culture. De-escalating antibiotics from Pip/Tazo to Meropenem per sensitivity results. Continue vasopressor wean."
+          : "1. Septic Shock — improving hemodynamically. Vasopressor wean ongoing (Norepi 0.04 mcg/kg/min). Infection source pending culture finalization.",
         "",
-        "A/P:",
-        "1. Septic Shock — improving. Vasopressor wean ongoing.",
+        "2. AKI Stage II (N17.9) — creatinine trending down (2.8 → 2.6). Continuing close monitoring, renal-dosed antibiotics. Urine output improving.",
+        "",
+        q5Yes
+          ? "3. Metabolic Acidosis (E87.2) — anion-gap acidosis improving with resuscitation. pH 7.28 → 7.31, HCO₃ 16 → 18. Lactate 4.2 → 2.1. No specific intervention beyond ongoing treatment."
+          : "3. Metabolic derangements — pH and lactate improving with resuscitation. VBG trending toward normal. Monitoring.",
+        "",
+        q6Yes
+          ? "4. Vasopressor wean — Norepinephrine reduced to 0.04 mcg/kg/min. MAP 79 sustained × 2h. Continue wean per protocol; target vasopressor-free in 12–24h."
+          : "4. Hemodynamic stability — MAP 79 on reduced vasopressor support. Plan to continue wean per protocol.",
+        "",
+        "5. Hyperglycemia / T2DM — glucose 180 this AM. Insulin sliding scale continued.",
+        "",
+        "6. Disposition — continue ICU-level monitoring. Anticipate step-down in 24–48h if vasopressor-free and hemodynamically stable.",
       ],
       style: "normal",
     },
     ...(q4Yes ? [{
       id: "q4",
-      lines: [
-        "2. UTI — SEPSIS SOURCE CONFIRMED (N39.0).",
-        "   E. coli ESBL+ >100K CFU/mL (B96.20).",
-        "   De-escalating to Meropenem per sensitivity.",
-      ],
-      style: "added",
-    }] : [{
+      lines: ["✓ Diagnosis updated — UTI source (N39.0) + E. coli ESBL+ (B96.20) confirmed with ICD specificity"],
+      style: "confirmed2",
+    }] : []),
+    ...(q4Clarified ? [{
       id: "q4-pending",
-      lines: ["2. Infection source — PENDING (culture finalized)."],
+      lines: [`? Infection source still under assessment — ${q4Adj.text || stripAnswerPrefix(cdiAnswers.q4)}`],
       style: "pending",
-    }]),
+    }] : []),
     ...(q5Yes ? [{
       id: "q5",
-      lines: [
-        "3. METABOLIC ACIDOSIS (E87.2).",
-        "   pH 7.28→7.31, HCO3 16→18. Improving with resuscitation.",
-      ],
-      style: "added",
+      lines: ["✓ Diagnosis updated — Metabolic Acidosis (E87.2) documented as codeable complication"],
+      style: "confirmed2",
+    }] : []),
+    ...(q5Clarified ? [{
+      id: "q5-pending",
+      lines: [`? Acid-base diagnosis still under assessment — ${q5Adj.text || stripAnswerPrefix(cdiAnswers.q5)}`],
+      style: "pending",
     }] : []),
     ...(q6Yes ? [{
       id: "q6",
-      lines: [
-        "4. Vasopressor wean — Norepi 0.04 mcg/kg/min.",
-        "   MAP 79 sustained ×2h. Continue wean protocol.",
-      ],
-      style: "added",
+      lines: ["✓ Vasopressor wean trajectory documented"],
+      style: "confirmed2",
+    }] : []),
+    ...(q6Clarified ? [{
+      id: "q6-pending",
+      lines: [`? Hemodynamic plan still under reassessment — ${q6Adj.text || stripAnswerPrefix(cdiAnswers.q6)}`],
+      style: "pending",
     }] : []),
   ];
 
   const noteStyleMap2 = {
-    meta:    { bg: "transparent", border: "transparent", color: "#888", fw: 400 },
-    normal:  { bg: "transparent", border: "transparent", color: "#222", fw: 400 },
-    added:   { bg: "#f0fdf4",     border: "#6ee7b7",     color: "#065f46", fw: 400 },
-    pending: { bg: "#fffbeb",     border: "#fcd34d",     color: "#92400e", fw: 400 },
+    meta:       { bg: "transparent", border: "transparent",  color: "#888",   fw: 400 },
+    section2:   { bg: "transparent", border: "transparent",  color: "#003366", fw: 700 },
+    normal:     { bg: "transparent", border: "transparent",  color: "#222",   fw: 400 },
+    added:      { bg: "#f0fdf4",     border: "#6ee7b7",      color: "#065f46", fw: 400 },
+    confirmed2: { bg: "#f0fdf4",     border: "transparent",  color: "#059669", fw: 400 },
+    pending:    { bg: "#fffbeb",     border: "#fcd34d",      color: "#92400e", fw: 400 },
   };
 
   return (
@@ -3315,46 +6741,71 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
               <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#059669", fontWeight: 700 }}>● INPATIENT</span>
             </div>
             <div style={{ padding: "14px 16px", flex: 1 }}>
-              {progressNoteBlocks.map(block => {
+              {progressNoteBlocks.map((block, bi) => {
                 const s = noteStyleMap2[block.style];
+                const isSection = block.style === "section2";
+                const isConfirmed = block.style === "confirmed2";
+                const indented = block.style === "added" || block.style === "pending";
+
+                if (isConfirmed) return (
+                  <div key={block.id} style={{ display: "flex", alignItems: "center", gap: 5, padding: "2px 0 3px 0" }}>
+                    <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", fontWeight: 600 }}>{block.lines[0]}</span>
+                  </div>
+                );
+
                 return (
                   <div key={block.id} style={{
-                    marginBottom: 8,
-                    paddingLeft: (block.style === "added" || block.style === "pending") ? 10 : 0,
+                    marginBottom: isSection ? 2 : 8,
+                    marginTop: isSection && bi > 0 ? 10 : 0,
+                    paddingLeft: indented ? 10 : 0,
                     borderLeft: `3px solid ${s.border}`,
                     background: s.bg,
-                    paddingTop: (block.style === "added" || block.style === "pending") ? 4 : 0,
-                    paddingBottom: (block.style === "added" || block.style === "pending") ? 4 : 0,
-                    paddingRight: (block.style === "added" || block.style === "pending") ? 8 : 0,
+                    paddingTop: indented ? 4 : 0,
+                    paddingBottom: indented ? 4 : 0,
+                    paddingRight: indented ? 8 : 0,
                   }}>
-                    {block.lines.filter(l => l !== "").map((line, i) => (
-                      <div key={i} style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: s.color, fontWeight: i === 0 && block.style === "added" ? 700 : s.fw, lineHeight: 1.65 }}>
-                        {line}
+                    {block.lines.map((line, i) => (
+                      <div key={i} style={{
+                        fontFamily: "Tahoma",
+                        fontSize: isSection && i === 0 ? 9 : 10,
+                        color: line === "" ? "transparent" : s.color,
+                        fontWeight: isSection && i === 0 ? 700 : s.fw,
+                        lineHeight: line === "" ? 0.5 : 1.7,
+                        letterSpacing: isSection && i === 0 ? 0.5 : 0,
+                      }}>
+                        {line || " "}
                       </div>
                     ))}
                     {block.style === "added" && (
-                      <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", marginTop: 2, opacity: 0.8 }}>✓ Added to note by Docstribe</div>
+                      <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#059669", marginTop: 2, opacity: 0.8 }}>✓ Added to note</div>
                     )}
                   </div>
                 );
               })}
-              {/* Pending placeholders for unanswered */}
-              {overnightCards.filter(c => !cdiAnswers[c.key] && c.key !== "q6").map(c => (
-                <div key={c.key} style={{ marginBottom: 6, paddingLeft: 10, borderLeft: "3px dashed #d1d5db", opacity: 0.4 }}>
-                  <div style={{ fontFamily: "'Courier New', monospace", fontSize: 10, color: "#9ca3af" }}>
-                    {c.key === "q4" ? "2. UTI source — awaiting your input…" : "3. Metabolic Acidosis — awaiting your input…"}
-                  </div>
+              {/* Pending CDI refinements — note already drafted by physician */}
+              {cdiGaps.filter(c => !cdiAnswers[c.key] && c.key !== "q6").map(c => (
+                <div key={c.key} style={{ display: "flex", alignItems: "center", gap: 5, padding: "2px 0", opacity: 0.5 }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#d97706" }}>⟳</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#9ca3af", fontStyle: "italic" }}>
+                    {c.key === "q4" ? "ICD specificity pending for UTI source" : "ICD specificity pending for metabolic acidosis"}
+                  </span>
                 </div>
               ))}
             </div>
-            {/* DRG footer */}
+            {/* DRG footer — live API */}
             {(() => {
-              const drg = deriveDRG({ ...ga, ...cdiAnswers });
+              const drg = mrRealDRG || (() => {
+                const d = deriveDRG(allAnswers, cdiAdjudications);
+                return { drg: d.drg, label: d.label, wt: d.wt, color: d.color, bg: d.bg, border: d.border };
+              })();
               return (
                 <div style={{ padding: "7px 14px", background: drg.bg, borderTop: `2px solid ${drg.border}`, display: "flex", alignItems: "center", gap: 10 }}>
                   <span style={{ fontFamily: "Courier New", fontSize: 14, fontWeight: 700, color: drg.color }}>DRG {drg.drg}</span>
                   <span style={{ fontFamily: "Tahoma", fontSize: 9.5, color: drg.color }}>{drg.label} · wt {drg.wt}</span>
-                  <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: "#888" }}>Updates as you add to note ↑</span>
+                  {mrDrgLoading && <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#888" }}>⟳</span>}
+                  <span style={{ marginLeft: "auto", fontFamily: "Tahoma", fontSize: 8.5, color: mrRealDRG ? "#059669" : "#888" }}>
+                    {mrRealDRG ? "● Live · MS-DRG V43.1" : "Updates as you add to note ↑"}
+                  </span>
                 </div>
               );
             })()}
@@ -3366,120 +6817,155 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
               <span style={{ fontSize: 13 }}>🤖</span>
               <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>Docstribe</span>
               <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,0.6)", marginLeft: 4 }}>
-                Morning Rounds · {overnightAnswered}/3 added
+                Morning Rounds · {overnightAnswered}/{cdiGaps.length} added
               </span>
               <span style={{ marginLeft: "auto", width: 7, height: 7, borderRadius: "50%", background: "#a5f3fc" }} />
             </div>
 
-            <div style={{ padding: "14px 14px", flex: 1 }}>
-              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 12, lineHeight: 1.6 }}>
-                Overnight results are in. <strong>3 new findings</strong> should be added to today's progress note:
-              </div>
+            <div style={{ padding: "10px 14px", flex: 1, overflowY: "auto" }}>
 
-              {overnightCards.map((card) => {
-                const ans = cdiAnswers[card.key];
-                const isYes = ans && !ans.startsWith("No");
-                const isNo  = ans && ans.startsWith("No");
-
-                if (ans) {
-                  return (
-                    <div key={card.key} style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 10px", background: isYes ? "#f0fdf4" : "#f9fafb", border: `1px solid ${isYes ? "#6ee7b7" : "#e5e7eb"}`, marginBottom: 6 }}>
-                      <span style={{ fontSize: 13, flexShrink: 0 }}>{isYes ? "✓" : "–"}</span>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: isYes ? "#065f46" : "#9ca3af", fontWeight: 600, textDecoration: isNo ? "line-through" : "none" }}>
-                          {card.finding.split(" · ")[0]}
-                        </div>
-                      </div>
-                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, color: isYes ? "#059669" : "#9ca3af", fontWeight: 700, flexShrink: 0 }}>{isYes ? "Added" : "Skipped"}</span>
-                    </div>
-                  );
-                }
-
-                const evOpen = !!expandedEvidence[card.key];
+              {/* ── DRG Header — live + if-suspected-confirmed ── */}
+              {(() => {
+                const cur = mrRealDRG || (() => { const d = deriveDRG(allAnswers, cdiAdjudications); return { drg: d.drg, label: d.label, wt: d.wt, color: d.color, bg: d.bg, border: d.border }; })();
+                const pot = suspectedDRG;
+                const curWt = parseFloat(cur.wt) || 0;
+                const potWt = parseFloat(pot?.wt) || 0;
+                const delta = pot ? (potWt - curWt).toFixed(4) : null;
+                const same  = pot && cur.drg === pot.drg;
                 return (
-                  <div key={card.key} style={{ border: "1px solid #e5e7eb", background: "#fff", marginBottom: 10, borderLeft: "3px solid #7c3aed" }}>
-                    <div style={{ padding: "12px 12px 10px 12px" }}>
-                      <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#7c3aed", fontWeight: 700, marginBottom: 6 }}>📡 {card.finding}</div>
-                      <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#111", fontWeight: 600, marginBottom: 10, lineHeight: 1.5 }}>{card.question}</div>
-
-                      {/* Evidence toggle */}
-                      <button
-                        onClick={() => toggleEvidence(card.key)}
-                        style={{
-                          display: "flex", alignItems: "center", gap: 4,
-                          background: "none", border: "none", cursor: "pointer",
-                          fontFamily: "Tahoma", fontSize: 8.5, color: "#6b7280",
-                          padding: 0, marginBottom: 10,
-                        }}
-                      >
-                        <span style={{ fontSize: 8, transition: "transform 0.15s", display: "inline-block", transform: evOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
-                        {evOpen ? "Hide evidence" : "See evidence"}
-                      </button>
-
-                      {/* Evidence panel */}
-                      {evOpen && card.evidence && (
-                        <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 3, padding: "9px 10px", marginBottom: 10 }}>
-                          {/* Source header */}
-                          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#475569", fontWeight: 700, marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.4 }}>
-                            🔬 {card.evidence.source}
-                          </div>
-                          {/* Rows table */}
-                          <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 8 }}>
-                            <tbody>
-                              {card.evidence.rows.map((row, ri) => {
-                                const flagColor = row.flag === "S" ? "#059669" : row.flag === "R" ? "#dc2626" : (row.flag === "H" || row.flag === "L") ? "#d97706" : null;
-                                return (
-                                  <tr key={ri} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                                    <td style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#64748b", padding: "3px 6px 3px 0", width: "32%", verticalAlign: "top" }}>{row.label}</td>
-                                    <td style={{ fontFamily: "'Courier New', monospace", fontSize: 8.5, color: "#1e293b", padding: "3px 0", verticalAlign: "top" }}>
-                                      {row.value}
-                                      {row.flag && (
-                                        <span style={{ marginLeft: 5, fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: "#fff", background: flagColor, padding: "1px 5px", borderRadius: 2 }}>
-                                          {row.flag}
-                                        </span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                          {/* Clinical narrative */}
-                          <div style={{ fontFamily: "Tahoma", fontSize: 8.5, color: "#334155", lineHeight: 1.55, marginBottom: 6 }}>
-                            {card.evidence.clinical}
-                          </div>
-                          {/* ICD codes */}
-                          <div style={{ fontFamily: "'Courier New', monospace", fontSize: 8, color: "#7c3aed", background: "#ede9fe", padding: "4px 8px", borderRadius: 2 }}>
-                            {card.evidence.codes}
-                          </div>
-                        </div>
-                      )}
-
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <button onClick={card.onYes} style={{
-                          flex: 1, padding: "7px 0", background: "linear-gradient(180deg,#059669,#047857)",
-                          color: "#fff", border: "none", fontFamily: "Tahoma", fontSize: 10,
-                          fontWeight: 700, cursor: "pointer",
-                        }}>+ {card.yesLabel}</button>
-                        <button onClick={card.onNo} style={{
-                          padding: "7px 14px", background: "#f9fafb", color: "#9ca3af",
-                          border: "1px solid #e5e7eb", fontFamily: "Tahoma", fontSize: 10, cursor: "pointer",
-                        }}>{card.noLabel}</button>
+                  <div style={{ marginBottom: 12, border: "1px solid #e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+                    <div style={{ padding: "5px 10px", background: "linear-gradient(135deg,#1e293b,#334155)", display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8.5, fontWeight: 700, color: "#fff" }}>DRG</span>
+                      <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "rgba(255,255,255,0.55)" }}>
+                        {mrDrgLoading ? "Calculating…" : "Day 1 · Live · MS-DRG V43.1"}
+                      </span>
+                      {mrRealDRG && <span style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#4ade80" }}>● API</span>}
+                    </div>
+                    <div style={{ padding: "7px 10px", background: "#f8fafc", display: "flex", alignItems: "center", gap: 0 }}>
+                      <div style={{ flex: 1, textAlign: "center" }}>
+                        <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#94a3b8", textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 2 }}>Current</div>
+                        {mrDrgLoading ? <div style={{ color: "#94a3b8", fontSize: 16 }}>…</div> : <>
+                          <div style={{ fontFamily: "'Courier New', monospace", fontSize: 20, fontWeight: 700, color: same ? "#059669" : "#374151" }}>{cur.drg}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#374151", lineHeight: 1.4 }}>{cur.label}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#94a3b8" }}>wt {cur.wt}</div>
+                        </>}
                       </div>
+                      {pot && !same && !mrDrgLoading && (
+                        <>
+                          <div style={{ padding: "0 8px", textAlign: "center" }}>
+                            <div style={{ fontSize: 14, color: "#f59e0b" }}>→</div>
+                            {delta && parseFloat(delta) > 0 && <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#059669", fontWeight: 700 }}>+{delta}</div>}
+                          </div>
+                          <div style={{ flex: 1, textAlign: "center", background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: 3, padding: "4px 0" }}>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 7, color: "#92400e", textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 2 }}>If suspicions confirmed</div>
+                            <div style={{ fontFamily: "'Courier New', monospace", fontSize: 20, fontWeight: 700, color: "#92400e" }}>{pot.drg}</div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#78350f", lineHeight: 1.4 }}>{pot.label}</div>
+                            <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#fcd34d" }}>wt {pot.wt}</div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
-              })}
+              })()}
 
-              {overnightAnswered === 3 && (
-                <div style={{ marginTop: 8, padding: "10px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7" }}>
-                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 4 }}>✓ Progress note complete</div>
+              <div style={{ fontFamily: "Tahoma", fontSize: 9.5, color: "#555", marginBottom: 10, lineHeight: 1.6 }}>
+                Overnight results are in. Based on what was ordered and resulted, here's what can be added to today's progress note.
+              </div>
+
+              <MorningCDISuggestionsPanel
+                cards={cdiGaps}
+                cdiAnswers={cdiAnswers}
+                adjudications={cdiAdjudications}
+                processingKeys={mrProcessingKeys}
+                onApply={applyMrAddendum}
+              />
+
+              {overnightAnswered === cdiGaps.length && cdiGaps.length > 0 && (
+                <div style={{ marginTop: 8, padding: "8px 12px", background: "#ecfdf5", border: "1px solid #6ee7b7", borderRadius: 3 }}>
+                  <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#065f46", marginBottom: 3 }}>✓ Progress note complete</div>
                   <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#047857", lineHeight: 1.6 }}>
-                    DRG {deriveDRG({ ...ga, ...cdiAnswers }).drg} · {deriveDRG({ ...ga, ...cdiAnswers }).label}<br />
-                    Proceed to ⑤ Outcome →
+                    {mrRealDRG ? `DRG ${mrRealDRG.drg} · ${mrRealDRG.label} · wt ${mrRealDRG.wt}` : `DRG ${deriveDRG(allAnswers, cdiAdjudications).drg} · ${deriveDRG(allAnswers, cdiAdjudications).label}`}
+                    <br />Proceed to ⑤ Outcome →
                   </div>
                 </div>
               )}
+
+              {/* ── ICD-10 Table with Suspected Codes ── */}
+              <div style={{ marginTop: 12, border: "1px solid #e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+                <div style={{ padding: "5px 10px", background: "linear-gradient(180deg,#f0f9ff,#e0f2fe)", borderBottom: "1px solid #bae6fd", display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#0369a1", textTransform: "uppercase", letterSpacing: 0.3 }}>ICD-10 Summary</span>
+                  <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#0284c7" }}>· Day 1</span>
+                  {suspectLoading && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#f59e0b", animation: "pulse 0.8s infinite", display: "inline-block", marginLeft: 4 }} />}
+                  <span style={{ marginLeft: "auto", fontFamily: "Courier New", fontSize: 8, color: mrRealDRG ? "#059669" : "#888" }}>
+                    {mrRealDRG ? "● Live · MS-DRG V43.1" : "MS-DRG V43.1"}
+                  </span>
+                </div>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ background: "#f0f9ff" }}>
+                      {["ICD-10", "Diagnosis", "CC/MCC", "Status"].map(h => (
+                        <th key={h} style={{ padding: "3px 6px", textAlign: "left", borderBottom: "1px solid #bae6fd", color: "#0369a1", fontSize: 7.5, fontWeight: 700, fontFamily: "Tahoma", whiteSpace: "nowrap" }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* Confirmed codes from all CDI answers */}
+                    {confirmedDay1Codes.map((c) => (
+                      <tr key={c.code} style={{ background: "#f0fdf4" }}>
+                        <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#003366", borderBottom: "1px solid #f0f9ff", whiteSpace: "nowrap" }}>{c.code}</td>
+                        <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #f0f9ff" }}>{c.desc}</td>
+                        <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #f0f9ff", whiteSpace: "nowrap" }}>
+                          {c.type && c.type !== '—' ? <span style={{ background: c.type === 'MCC' ? "#fee2e2" : "#fff7ed", border: `1px solid ${c.type === 'MCC' ? '#fca5a5' : '#fed7aa'}`, color: c.type === 'MCC' ? '#cc0000' : '#92400e', fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma" }}>{c.type}</span> : <span style={{ color: "#94a3b8", fontSize: 8 }}>—</span>}
+                        </td>
+                        <td style={{ padding: "3px 6px", borderBottom: "1px solid #f0f9ff" }}>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#059669", fontWeight: 700 }}>✓ Confirmed</span>
+                        </td>
+                      </tr>
+                    ))}
+                    {/* Suspected codes — from CDI clarifications + AI analysis of physician note */}
+                    {allDay1SuspectedCodes.length > 0 && (
+                      <tr>
+                        <td colSpan={4} style={{ padding: "4px 6px 2px 6px", background: "#fffbeb", borderTop: "2px solid #fcd34d" }}>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 7.5, fontWeight: 700, color: "#92400e", textTransform: "uppercase", letterSpacing: 0.4 }}>Suspected — based on physician documentation</span>
+                        </td>
+                      </tr>
+                    )}
+                    {allDay1SuspectedCodes.map((c, i) => (
+                      <tr key={c.code + i} style={{ background: "#fffbeb" }}>
+                        <td style={{ padding: "3px 6px", fontFamily: "Courier New", fontSize: 9, fontWeight: 700, color: "#92400e", borderBottom: "1px solid #fef9c3", whiteSpace: "nowrap" }}>{c.code}</td>
+                        <td style={{ padding: "3px 6px", fontFamily: "Tahoma", fontSize: 8.5, color: "#333", borderBottom: "1px solid #fef9c3" }}>
+                          <div>{c.desc}</div>
+                          <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#78350f", marginTop: 1, fontStyle: "italic" }}>{c.evidence}</div>
+                        </td>
+                        <td style={{ padding: "3px 6px", textAlign: "center", borderBottom: "1px solid #fef9c3", whiteSpace: "nowrap" }}>
+                          {c.ccMcc && c.ccMcc !== '—' ? <span style={{ background: "#fff7ed", border: "1px solid #fed7aa", color: "#92400e", fontSize: 7.5, fontWeight: 700, padding: "0 4px", fontFamily: "Tahoma" }}>{c.ccMcc}</span> : <span style={{ color: "#94a3b8", fontSize: 8 }}>—</span>}
+                        </td>
+                        <td style={{ padding: "3px 6px", borderBottom: "1px solid #fef9c3" }}>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 7.5, background: "#fef9c3", color: "#92400e", border: "1px solid #fcd34d", padding: "1px 5px", borderRadius: 8, fontWeight: 600, whiteSpace: "nowrap" }}>
+                            {c.suspicion === 'possible' ? '? Possible' : '⚑ Monitor'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {/* Confirm orders for suspected codes */}
+                {allDay1SuspectedCodes.length > 0 && (
+                  <div style={{ padding: "5px 10px 7px 10px", background: "#fffbeb", borderTop: "1px solid #fde68a" }}>
+                    <div style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#92400e", fontWeight: 700, marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.3 }}>Orders to confirm or rule out:</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      {allDay1SuspectedCodes.map((c, i) => c.confirmOrder && (
+                        <div key={i} style={{ display: "flex", alignItems: "center", gap: 5, background: "#fff", border: "1px solid #fcd34d", borderRadius: 3, padding: "3px 9px" }}>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 8, color: "#92400e", fontWeight: 600 }}>{c.desc.split(' ').slice(0,2).join(' ')}</span>
+                          <span style={{ fontFamily: "Tahoma", fontSize: 7.5, color: "#555" }}>→ {c.confirmOrder}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
             </div>
           </div>
         </div>
@@ -3626,9 +7112,9 @@ function DailyRoundsContent({ globalAnswers, setGlobalAnswers }) {
         </CernerSection>
 
         {/* CDI Gaps with answer cards */}
-        <DocstribeOverlay title="CDI Gaps — Overnight Analysis · 2 New Queries" priority="HIGH">
-          <div style={{ background: "#fffbeb", border: "1px solid #d97706", padding: "4px 7px", fontSize: 9.5, color: "#92400e", marginBottom: 7 }}>
-            <strong>Triggered by:</strong> Urine culture finalized (E. coli ESBL+) · VBG overnight (pH 7.28)
+        <DocstribeOverlay title="Overnight results — 2 documentation suggestions">
+          <div style={{ background: "#f0fdf4", border: "1px solid #86efac", padding: "4px 7px", fontSize: 9.5, color: "#065f46", marginBottom: 7 }}>
+            <strong>Based on:</strong> Urine culture finalized (E. coli ESBL+) · VBG overnight (pH 7.28)
           </div>
           {cdiGaps.map((q, idx) => (
             <CDIQueryAnswerCard
@@ -4162,39 +7648,37 @@ function WFZoneBar({ type }) {
 
 function WFConversionBar() {
   return (
-    <div style={{ border: "2px solid #cc0000", marginBottom: 4, marginTop: 4 }}>
-      <div style={{ background: "linear-gradient(180deg,#cc2200,#991100)", padding: "4px 10px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff", letterSpacing: 0.5 }}>
-          ⚠ DOCSTRIBE ALERT — Conversion Criteria Met
+    <div style={{ border: "1px solid #93c5fd", marginBottom: 4, marginTop: 4, borderRadius: 2 }}>
+      <div style={{ background: "linear-gradient(180deg,#1e40af,#1e3a8a)", padding: "4px 10px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#fff" }}>
+          Docstribe — Inpatient conversion ready
         </span>
-        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,.7)" }}>Two-Midnight threshold crossed · Inpatient level of care required</span>
+        <span style={{ fontFamily: "Tahoma", fontSize: 9, color: "rgba(255,255,255,.7)" }}>Two-Midnight criteria supported by current documentation</span>
       </div>
-      <div style={{ background: "#fff5f5", padding: "8px 10px", display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 12, alignItems: "center" }}>
+      <div style={{ background: "#eff6ff", padding: "8px 10px", display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 12, alignItems: "center" }}>
         {/* Signals */}
         <div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#cc0000", marginBottom: 5 }}>Clinical Signals Detected:</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 10, fontWeight: 700, color: "#1e40af", marginBottom: 5 }}>Clinical findings supporting inpatient status:</div>
           <CernerTable
-            headers={["Signal", "Value", "Criterion Met"]}
+            headers={["Finding", "Value", "Criterion"]}
             rows={[
-              ["Sepsis + Organ Dysfunction", "qSOFA 3/3 · Lactate 4.2", "✅ InterQual Level 4"],
-              ["AKI Stage II", "Cr 2.8 (baseline 1.4)", "✅ CC/MCC eligible"],
-              ["Vasopressor Requirement", "Norepinephrine started", "✅ Septic Shock"],
-              ["Two-Midnight Clock", ">2 midnights expected", "✅ CMS §412.3 met"],
+              ["Sepsis + Organ Dysfunction", "qSOFA 3/3 · Lactate 4.2", "InterQual Level 4"],
+              ["AKI Stage II", "Cr 2.8 (baseline 1.4)", "Documented CC"],
+              ["Vasopressor Requirement", "Norepinephrine started", "Septic Shock"],
+              ["Two-Midnight Expectation", ">2 midnights expected", "CMS §412.3 supported"],
             ]}
           />
         </div>
         {/* Arrow */}
         <div style={{ textAlign: "center", padding: "0 6px" }}>
-          <div style={{ fontSize: 22, color: "#cc0000", fontWeight: 700, lineHeight: 1 }}>→</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 8, color: "#666", marginTop: 2, textTransform: "uppercase", letterSpacing: 0.5 }}>One Action</div>
+          <div style={{ fontSize: 22, color: "#1e40af", fontWeight: 700, lineHeight: 1 }}>→</div>
         </div>
         {/* Action box */}
-        <div style={{ border: "2px solid #003366", background: "#f0f4fb", padding: "10px 12px" }}>
-          <div style={{ fontFamily: "Tahoma", fontSize: 9, fontWeight: 700, color: "#003366", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 5, borderBottom: "1px solid #aab8c8", paddingBottom: 4 }}>Physician Action Required</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#003366", marginBottom: 6 }}>Convert Status → Inpatient</div>
-          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#333", lineHeight: 1.6 }}>
-            Sign the inpatient admission order.<br />
-            Docstribe handles: DRG baseline, CDI query #1, InterQual pre-auth, and attestation language.
+        <div style={{ border: "1px solid #93c5fd", background: "#fff", padding: "10px 12px", borderRadius: 2 }}>
+          <div style={{ fontFamily: "Tahoma", fontSize: 9, color: "#374151", marginBottom: 5, borderBottom: "1px solid #e5e7eb", paddingBottom: 4 }}>When you're ready:</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 12, fontWeight: 700, color: "#003366", marginBottom: 6 }}>Convert to Inpatient</div>
+          <div style={{ fontFamily: "Tahoma", fontSize: 10, color: "#555", lineHeight: 1.6 }}>
+            Docstribe will carry forward documentation context, criteria, and CDI suggestions for the admission note.
           </div>
         </div>
       </div>
@@ -4375,6 +7859,11 @@ export default function PowerChartDemo() {
   const [activeContentTab, setActiveContentTab] = useState("chart");
   // Global CDI answers — shared across steps so DischargeContent can derive the real DRG
   const [globalAnswers, setGlobalAnswers] = useState({});
+  const [cdiAdjudications, setCdiAdjudications] = useState({});
+  // ipConverted lives at App level so navigating sidebar sections doesn't reset it
+  const [ipConverted, setIpConverted] = useState(false);
+  // Morning rounds CDI answers — lifted so navigating away doesn't reset responses
+  const [mrCdiAnswers, setMrCdiAnswers] = useState({});
 
   useEffect(() => { setSection("menu"); }, [step]);
 
@@ -4435,7 +7924,7 @@ export default function PowerChartDemo() {
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <WinTabs tabs={contentTabs} active={activeContentTab} onChange={setActiveContentTab} />
             <div style={{ flex: 1, overflow: "auto", background: "#fff", padding: 8 }}>
-              <ContentRouter step={step} setStep={setStep} section={resolveSection()} globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} />
+              <ContentRouter step={step} setStep={setStep} section={resolveSection()} globalAnswers={globalAnswers} setGlobalAnswers={setGlobalAnswers} ipConverted={ipConverted} setIpConverted={setIpConverted} mrCdiAnswers={mrCdiAnswers} setMrCdiAnswers={setMrCdiAnswers} cdiAdjudications={cdiAdjudications} setCdiAdjudications={setCdiAdjudications} />
             </div>
           </div>
         </div>
